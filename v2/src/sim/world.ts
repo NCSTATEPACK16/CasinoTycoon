@@ -380,8 +380,13 @@ export class CasinoWorld {
 
   /** Hook: something changed the walkable layout inside `rect` (paint, wall,
    *  door, an object placed or sold). Queues a navmesh rebake of those tiles. */
+  onFloorEdited(rect: CellRect): void {
+    this.floorRevision++;
+    this.nav?.markDirty(rect);
+  }
+
   /** B6: the appeal field, rebuilt when the floor or its objects change
-   *  (place and sell both edit the floor) and at every hour as a backstop. */
+   *  (place and sell both edit the floor; both bump floorRevision). */
   private appealField: AppealField | null = null;
   private appealRevision = -1;
 
@@ -421,11 +426,6 @@ export class CasinoWorld {
       guest.adjustHappiness(rate * a);
       if (guest.leaveAtTick !== null) guest.leaveAtTick += linger * a;
     }
-  }
-
-  onFloorEdited(rect: CellRect): void {
-    this.floorRevision++;
-    this.nav?.markDirty(rect);
   }
 
   /** Hook: attach a baked navmesh; from here on walkers move on the crowd. */
