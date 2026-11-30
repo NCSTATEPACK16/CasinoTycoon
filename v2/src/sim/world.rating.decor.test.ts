@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { eventBus } from '../EventBus';
 import { APPEAL_BALANCE } from '../data/balance';
+import { ratingReport } from '../worker/inspect';
 import { CasinoWorld } from './world';
 
 afterEach(() => eventBus.clear());
@@ -37,5 +38,13 @@ describe('CasinoWorld — decor rating term', () => {
     expect(world.ratingBreakdown().signage).toBeGreaterThan(before);
     world.sell(po.id);
     expect(world.ratingBreakdown().signage).toBeCloseTo(before, 9);
+  });
+
+  it('counts decor pieces, not games that carry a little appeal', () => {
+    const world = new CasinoWorld({ seed: 4, autoSpawn: false });
+    expect(world.place('pachinko', 5, 5)).not.toBeNull();
+    expect(ratingReport(world).facts.decorPieces).toBe(0);
+    expect(world.place('statue', 12, 5)).not.toBeNull();
+    expect(ratingReport(world).facts.decorPieces).toBe(1);
   });
 });

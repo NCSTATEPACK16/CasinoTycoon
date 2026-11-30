@@ -339,7 +339,11 @@ export function ratingReport(world: CasinoWorld): RatingReport {
       dealtTables: Math.min(tables, dealers),
       tablesWithoutDealer: Math.max(0, tables - dealers),
       meanAppeal: world.appeal.mean,
-      decorPieces: world.state.allObjects().filter((o) => appealOf(o.defId) !== null).length,
+      // Decor only: pachinko and bingo halls carry a little appeal but are games.
+      decorPieces: world.state
+        .allObjects()
+        .filter((o) => getObjectDef(o.defId)?.category === 'decor' && appealOf(o.defId) !== null)
+        .length,
     },
     reputation: {
       value: world.reputation.value,
