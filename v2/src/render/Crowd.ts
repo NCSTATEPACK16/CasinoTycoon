@@ -24,6 +24,17 @@ const FADE_S = 0.25;
  *  floor seen at eye level was spending ~400k triangles on faces too small to
  *  tell apart. */
 export const CROWD_LOD = [14, 48] as const;
+/** Most guests drawn at full detail (LOD0, which also casts the shadow) in one
+ *  frame: the nearest ones. A dense crowd inside the LOD0 band would otherwise
+ *  take High past its 1.5M-triangle budget; the rest of the band draws LOD1. */
+export const FULL_DETAIL_MAX = 32;
+
+/** Pure: which of these agents (by distance) keep full detail, nearest first. */
+export function nearestFirst(dists: readonly number[], max: number): Set<number> {
+  const idx = dists.map((_, i) => i);
+  if (idx.length > max) idx.sort((p, q) => dists[p]! - dists[q]! || p - q);
+  return new Set(idx.slice(0, Math.max(0, max)));
+}
 /** VAT clip indices past the Anim ids (human.py CLIPS order). */
 const CLIP_DEAL = 7;
 const CLIP_STANDPLAY = 8;
@@ -466,6 +477,8 @@ export class Crowd {
   private uniforms: Record<string, THREE.IUniform> = {};
   private palette = paletteTexture();
   ready = false;
+  /** This frame's LOD0-band agents, waiting for the full-detail budget. */
+  private near: { d: number; x: number; z: number; st: AgentState; anim: [number, number, number, number] }[] = [];
   /** Agents drawn last frame: [key, x, z] for picking. */
   private drawn: { id: number; x: number; z: number }[] = [];
   private clipDur: number[] = [];
@@ -656,14 +669,30 @@ export class Crowd {
       if (!frustum.intersectsSphere(sphere)) continue;
       const d = cam.distanceTo(sphere.center);
       const lod = d < this.lodBands[0] ? 0 : d < this.lodBands[1] ? 1 : 2;
-      const tier = lod === 2 ? 4 : lod * 2 + (st.style & FEMALE_BIT ? 1 : 0);
       animBuf[0] = st.clip + 16 * st.prevClip;
       animBuf[1] = st.tA;
       animBuf[2] = st.tB;
       animBuf[3] = st.fade;
-      this.tiers[tier]!.push(x, z, st.heading, st.scale, animBuf, st.look, st.style);
       this.drawn.push({ id, x, z });
+      // LOD0 candidates wait for the full-detail budget below.
+      if (lod === 0) {
+        this.near.push({ d, x, z, st, anim: [animBuf[0], animBuf[1], animBuf[2], animBuf[3]] });
+        continue;
+      }
+      const tier = lod === 2 ? 4 : 2 + (st.style & FEMALE_BIT ? 1 : 0);
+      this.tiers[tier]!.push(x, z, st.heading, st.scale, animBuf, st.look, st.style);
     }
+    // The nearest FULL_DETAIL_MAX get LOD0; the rest of the band draws LOD1.
+    const full = nearestFirst(
+      this.near.map((e) => e.d),
+      FULL_DETAIL_MAX,
+    );
+    this.near.forEach((e, i) => {
+      animBuf.set(e.anim);
+      const tier = (full.has(i) ? 0 : 2) + (e.st.style & FEMALE_BIT ? 1 : 0);
+      this.tiers[tier]!.push(e.x, e.z, e.st.heading, e.st.scale, animBuf, e.st.look, e.st.style);
+    });
+    this.near.length = 0;
     for (const t of this.tiers) t.end();
     for (const s of this.shadows) s.sync();
     // Forget agents that left; keeps the map from growing over a long day.
