@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { eventBus } from '../EventBus';
 import { ATM_BALANCE, CASHIER_BALANCE, LOUNGE_BALANCE } from '../data/balance';
 import { SANDBOX } from '../data/campaigns';
+import { Anim } from '../shared/contracts';
 import { furnish } from './agents/testkit';
 import { CasinoWorld } from './world';
 
@@ -97,11 +98,15 @@ describe('B6: lounge seating', () => {
     g.needs.energy = 20;
     const happy0 = g.needs.happiness;
     let rested = false;
+    let sat = false;
     for (let t = 0; t < 600 && !rested; t++) {
       world.tick();
+      if (g.anim === Anim.Sit) sat = true;
       if (g.needs.energy > 90) rested = true;
     }
     expect(rested).toBe(true);
+    // On the sofa, not standing in it (A10's seat markers).
+    expect(sat).toBe(true);
     expect(g.needs.happiness).toBeGreaterThanOrEqual(happy0 + LOUNGE_BALANCE.happinessOnRest - 1);
   });
 

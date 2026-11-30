@@ -264,6 +264,9 @@ export class Guest extends Walker {
     ) {
       return Anim.Eat;
     }
+    // B6 + A10: resting at the lounge, on the sofa's seat marker.
+    if (this.state === 'service' && this.serviceKind === 'lounge-seating' && !this.walking)
+      return Anim.Sit;
     if (this.celebrating) return Anim.Cheer;
     if (
       this.wallet < GUEST_BALANCE.brokeWallet ||
