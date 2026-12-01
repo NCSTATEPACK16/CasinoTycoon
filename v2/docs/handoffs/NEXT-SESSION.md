@@ -2,6 +2,18 @@
 
 Rewritten 2026-10-24, after "playable" (SPEC §9) was finished. This file holds the rules both tracks share. Each track also has its own task list. Together with `v2/docs/SPEC.md`, these files are the whole briefing; you need nothing from earlier conversations.
 
+## v2.1 ship (2026-12-01)
+
+The ship session merged nothing itself: the user merged #24 and #25 into `v2.1`, and `v2.1-ship` → `main` is NCSTATEPACK16/CasinoTycoon#26. A draft deploy exists; production waits for the user.
+- **Fixes:** six review fixes, plus a cap of 32 full-detail (LOD0) guests per frame (`Crowd.FULL_DETAIL_MAX`), which brought High's worst dense crowd from 2.25M to 1.48M triangles.
+- **Stress scene:** `stress.js` in this folder is the stress scene as a console script; use it for fps on a real GPU.
+- **Open questions for the user:** what to do about the lounge (guests) and the ATM, which are inert in open-traffic scenarios (guests go home before they tire or run short), and the 1.65M arrival-wave sample at the (70,44) slot bank on High.
+- **Follow-ups:**
+  - Appeal-view contrast on marble.
+  - Boxed-in services are silently unused.
+  - The day-report and win cards stack on a winning close.
+  - The Strip's 4/7 margin.
+
 ## v2.1 (the user, 2026-11-05) — this section overrides anything older below
 
 v2 shipped to https://casinotycoon.netlify.app on 2026-11-05 (PRs #18–#22 merged; #23 points Netlify at `v2/`). v2.1 is the next release, again as two parallel sessions:
