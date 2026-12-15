@@ -198,4 +198,12 @@ export class PayoutLabels {
     // No live label, no draw call.
     if (this.mesh.visible && now - this.lastSpawn > LABEL_LIFE_S) this.mesh.visible = false;
   }
+
+  dispose(): void {
+    this.uniforms.uMap.value?.dispose();
+    this.uniforms.uMap.value = null;
+    this.mesh.geometry.dispose();
+    (this.mesh.material as THREE.Material).dispose();
+    this.mesh.dispose();
+  }
 }

@@ -61,13 +61,6 @@ function pointBefore7(point: number): number {
   return WAYS[point]! / (WAYS[point]! + 6);
 }
 
-interface Outcome {
-  win: number;
-  lose: number;
-  /** Winnings per unit on a win (stake returned on top). */
-  pays: (total: number) => number;
-}
-
 /**
  * Exact expected return per unit of a spot, enumerating the dice. Multi-roll
  * bets are absorbing Markov chains; for a bet that only cares about some

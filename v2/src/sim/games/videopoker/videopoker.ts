@@ -119,7 +119,7 @@ function inWindow(cards: readonly number[], idx: number[]): boolean {
 
 const royalRank = (c: number) => rankOf(c) >= 8; // T J Q K A
 
-function find(cards: readonly number[], k: number, ok: (idx: number[]) => boolean) {
+function find(k: number, ok: (idx: number[]) => boolean) {
   return SUB[k]!.find(ok) ?? null;
 }
 
@@ -146,36 +146,35 @@ function find(cards: readonly number[], k: number, ok: (idx: number[]) => boolea
 export function holdFor(cards: readonly number[]): number[] {
   const made = handIndex(cards);
   if (made <= 2) return made === 2 ? pairedIdx(cards, 4) : [0, 1, 2, 3, 4];
-  const r4 = find(cards, 4, (i) => suited(cards, i) && i.every((x) => royalRank(cards[x]!)));
+  const r4 = find(4, (i) => suited(cards, i) && i.every((x) => royalRank(cards[x]!)));
   if (r4) return r4;
   if (made === 3 || made === 4 || made === 5) return [0, 1, 2, 3, 4];
   if (made === 6) return pairedIdx(cards, 3);
-  const sf4 = find(cards, 4, (i) => suited(cards, i) && inWindow(cards, i));
+  const sf4 = find(4, (i) => suited(cards, i) && inWindow(cards, i));
   if (sf4) return sf4;
   if (made === 7) return pairedIdx(cards, 2);
   if (made === 8) return pairedIdx(cards, 2);
-  const r3 = find(cards, 3, (i) => suited(cards, i) && i.every((x) => royalRank(cards[x]!)));
+  const r3 = find(3, (i) => suited(cards, i) && i.every((x) => royalRank(cards[x]!)));
   if (r3) return r3;
-  const fl4 = find(cards, 4, (i) => suited(cards, i));
+  const fl4 = find(4, (i) => suited(cards, i));
   if (fl4) return fl4;
   const pair = pairedIdx(cards, 2);
   if (pair.length) return pair;
-  const outside = find(cards, 4, (i) => {
+  const outside = find(4, (i) => {
     if (!distinctRanks(cards, i)) return false;
     const r = i.map((x) => rankOf(cards[x]!));
     return Math.max(...r) - Math.min(...r) === 3 && Math.max(...r) < 12;
   });
   if (outside) return outside;
-  const hiSuited = find(cards, 2, (i) => suited(cards, i) && i.every((x) => isHigh(cards[x]!)));
+  const hiSuited = find(2, (i) => suited(cards, i) && i.every((x) => isHigh(cards[x]!)));
   if (hiSuited) return hiSuited;
-  const sf3 = find(cards, 3, (i) => suited(cards, i) && inWindow(cards, i));
+  const sf3 = find(3, (i) => suited(cards, i) && inWindow(cards, i));
   if (sf3) return sf3;
   const highs = [0, 1, 2, 3, 4]
     .filter((i) => isHigh(cards[i]!))
     .sort((a, b) => rankOf(cards[a]!) - rankOf(cards[b]!));
   if (highs.length >= 2) return highs.slice(0, 2).sort((a, b) => a - b);
   const ten = find(
-    cards,
     2,
     (i) =>
       suited(cards, i) &&

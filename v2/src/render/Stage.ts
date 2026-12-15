@@ -73,8 +73,6 @@ export class Stage {
   /** A11: the outside, the doors and the sky; `setHour` follows the sim clock. */
   readonly exterior: Exterior;
   private hourShown = -1;
-  /** Legacy box ghost kept for the skeleton BuildTool; prefer showGhost(). */
-  readonly ghost: THREE.Mesh;
   readonly assets = new AssetLibrary();
   readonly objects: ObjectLayer;
   readonly floor: FloorLayer;
@@ -102,7 +100,6 @@ export class Stage {
   private lastCamera: THREE.PerspectiveCamera | null = null;
   private lastAgentsAt = performance.now();
   private clock = new THREE.Clock();
-  private hasFloor = false;
   private ceilingWarm = false;
   private lastAgents: { prev: Snapshot | null; curr: Snapshot; alpha: number } | null = null;
   private selected: string | null = null;
@@ -177,18 +174,6 @@ export class Stage {
     this.exterior = new Exterior(this.assets, this.scene, this.ground);
     this.scene.add(this.exterior.group);
 
-    this.ghost = new THREE.Mesh(
-      new THREE.BoxGeometry(1, 1, 1).translate(0.5, 0.5, 0.5),
-      new THREE.MeshBasicMaterial({
-        color: 0x2ecc71,
-        transparent: true,
-        opacity: 0.35,
-        depthWrite: false,
-      }),
-    );
-    this.ghost.visible = false;
-    this.scene.add(this.ghost);
-
     this.post = new Post(this.renderer, this.scene, new THREE.PerspectiveCamera());
     this.setQuality('high');
     // Until the sim sends a floor plan, show the v1 lot: carpeted, walls north and west.
@@ -211,7 +196,6 @@ export class Stage {
     this.exterior.setFloor(plan);
     // The plaza stays centred under whatever lot the scenario brought.
     this.ground.position.set(plan.cols / 2, -0.02, plan.rows / 2);
-    this.hasFloor = true;
   }
 
   /** The player's avatar, drawn as one more crowd agent (the Avatar outfit)
@@ -306,7 +290,6 @@ export class Stage {
 
   /** Hologram placement ghost from the real asset; defId null hides it. */
   showGhost(defId: string | null, col = 0, row = 0, rot: Rotation = 0, valid = true, pose?: GhostPose): void {
-    this.ghost.visible = false;
     this.overlays.showGhost(defId, col, row, rot, valid, pose);
   }
 
@@ -411,7 +394,6 @@ export class Stage {
     this.stats.calls = this.renderer.info.render.calls;
     this.stats.triangles = this.renderer.info.render.triangles;
     this.stats.frameMs = performance.now() - t0;
-    void this.hasFloor;
   }
 
   /**
@@ -458,6 +440,28 @@ export class Stage {
     const fade = this.viewMode === 'avatar' ? 1 : this.viewMode === 'god' ? 0 : auto;
     objectUniforms.uCutOn.value = 1 - fade;
     this.floor.setCeiling(fade);
+  }
+
+  /** Stop the loop and release all WebGL geometries, materials, textures, and targets. */
+  dispose(): void {
+    this.renderer.setAnimationLoop(null);
+    this.objects.dispose();
+    this.floor.dispose();
+    this.crowd.dispose();
+    this.overlays.dispose();
+    this.parts.dispose();
+    this.felt.dispose();
+    this.practicals.dispose();
+    this.celebrations.dispose();
+    this.thoughts.dispose();
+    this.exterior.dispose();
+    this.lighting.dispose();
+    this.post.dispose();
+    this.ground.removeFromParent();
+    this.ground.geometry.dispose();
+    (this.ground.material as THREE.Material).dispose();
+    this.assets.dispose();
+    this.renderer.dispose();
   }
 }
 

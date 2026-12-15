@@ -198,6 +198,15 @@ export class ThoughtIcons {
     this.mesh.visible = n > 0;
     for (const k of ['aPos', 'aCell', 'aAlpha']) this.geo.attributes[k]!.needsUpdate = true;
   }
+
+  dispose(): void {
+    const mat = this.mesh.material as THREE.ShaderMaterial;
+    const tex = mat.uniforms.uAtlas?.value;
+    if (tex instanceof THREE.Texture) tex.dispose();
+    mat.dispose();
+    this.geo.dispose();
+    this.mesh.removeFromParent();
+  }
 }
 
 /**

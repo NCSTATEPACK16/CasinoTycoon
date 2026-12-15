@@ -20,12 +20,17 @@ const corners = [
 const ray = new THREE.Ray();
 const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
 const tmp = new THREE.Vector3();
+const flat = new THREE.Vector3();
+const center = new THREE.Vector3();
 const lightSpace = new THREE.Matrix4();
+const frustumPts = Array.from({ length: 5 }, () => new THREE.Vector3());
 
 export class Lighting {
   readonly sun: THREE.DirectionalLight;
   readonly hemi: THREE.HemisphereLight;
   private sunDir = new THREE.Vector3(-0.45, 1, 0.3).normalize();
+  private envTex: THREE.Texture | null = null;
+  private disposed = false;
   /** Furthest ground distance the shadow map has to cover, from overhead. */
   shadowReach = 70;
   /** The reach from eye level. Looking along the floor, every frustum corner
@@ -51,12 +56,18 @@ export class Lighting {
     scene.environmentIntensity = 0.3;
     const pmrem = new THREE.PMREMGenerator(renderer);
     new HDRLoader().load(hdrUrl, (tex) => {
-      tex.mapping = THREE.EquirectangularReflectionMapping;
-      scene.environment = pmrem.fromEquirectangular(tex).texture;
-      // Keep the env lighting but rotate its warm windows behind the key light.
-      scene.environmentRotation.set(0, Math.PI * 0.6, 0);
-      tex.dispose();
-      pmrem.dispose();
+      try {
+        if (this.disposed) return;
+        tex.mapping = THREE.EquirectangularReflectionMapping;
+        const env = pmrem.fromEquirectangular(tex).texture;
+        this.envTex = env;
+        scene.environment = env;
+        // Keep the env lighting but rotate its warm windows behind the key light.
+        scene.environmentRotation.set(0, Math.PI * 0.6, 0);
+      } finally {
+        tex.dispose();
+        pmrem.dispose();
+      }
     });
   }
 
@@ -72,26 +83,25 @@ export class Lighting {
   /** Fit the shadow frustum to where the camera's view meets the floor. */
   update(camera: THREE.PerspectiveCamera): void {
     camera.updateMatrixWorld();
-    const pts: THREE.Vector3[] = [];
     const camPos = camera.position;
     // Overhead the view needs the full reach; it shrinks toward eye level.
     const reach = THREE.MathUtils.clamp(camPos.y * 4, this.eyeShadowReach, this.shadowReach);
-    for (const c of corners) {
+    for (let i = 0; i < corners.length; i++) {
+      const c = corners[i]!;
+      const hit = frustumPts[i]!;
       tmp.copy(c).unproject(camera);
       ray.set(camPos, tmp.sub(camPos).normalize());
-      const hit = new THREE.Vector3();
       if (!ray.intersectPlane(plane, hit) || hit.distanceTo(camPos) > reach) {
         // Corner looks above the horizon (or too far): clamp along the ray's ground projection.
-        const flat = new THREE.Vector3(ray.direction.x, 0, ray.direction.z).normalize();
+        flat.set(ray.direction.x, 0, ray.direction.z).normalize();
         hit.set(camPos.x, 0, camPos.z).addScaledVector(flat, reach * 0.7);
       }
-      pts.push(hit);
     }
     // Objects stand up to ~3 m; pad the footprint and include the area under the camera.
-    pts.push(new THREE.Vector3(camPos.x, 0, camPos.z));
-    const center = new THREE.Vector3();
-    for (const p of pts) center.add(p);
-    center.divideScalar(pts.length);
+    frustumPts[4]!.set(camPos.x, 0, camPos.z);
+    center.set(0, 0, 0);
+    for (const p of frustumPts) center.add(p);
+    center.divideScalar(frustumPts.length);
     this.sun.position.copy(center).addScaledVector(this.sunDir, 60);
     this.sun.target.position.copy(center);
     this.sun.target.updateMatrixWorld();
@@ -101,7 +111,7 @@ export class Lighting {
     let maxX = -Infinity;
     let minY = Infinity;
     let maxY = -Infinity;
-    for (const p of pts)
+    for (const p of frustumPts)
       for (const y of [0, 3.5]) {
         tmp.set(p.x, y, p.z).sub(this.sun.position).applyMatrix4(lightSpace);
         minX = Math.min(minX, tmp.x);
@@ -124,6 +134,19 @@ export class Lighting {
     cam.near = 1;
     cam.far = 140;
     cam.updateProjectionMatrix();
-    void this.scene;
+  }
+
+  dispose(): void {
+    this.disposed = true;
+    if (this.envTex) {
+      if (this.scene.environment === this.envTex) this.scene.environment = null;
+      this.envTex.dispose();
+      this.envTex = null;
+    }
+    this.sun.shadow.map?.dispose();
+    this.sun.shadow.map = null;
+    this.sun.dispose();
+    this.hemi.dispose();
+    this.scene.remove(this.hemi, this.sun, this.sun.target);
   }
 }

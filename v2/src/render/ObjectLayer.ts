@@ -519,6 +519,19 @@ export class ObjectLayer {
     }
     return { pools, instances: this.placed.size, byLod };
   }
+
+  dispose(): void {
+    for (const p of this.pools.values()) {
+      p.mesh.removeFromParent();
+      p.mesh.dispose();
+    }
+    this.pools.clear();
+    this.placed.clear();
+    this.byChunk.clear();
+    this.chunkLod.clear();
+    this.anims.clear();
+    this.material.dispose();
+  }
 }
 
 function hash(s: string): number {

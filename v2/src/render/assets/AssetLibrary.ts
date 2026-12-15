@@ -20,6 +20,7 @@ import { GeoBuilder } from './GeoBuilder';
 import { REEL_DECALS, SurfaceFlag, type Surface } from './Palette';
 import { buildProcedural, type Lod } from './procedural';
 import { DECOR_FOOTPRINTS } from './decor';
+import { disposeObject3D } from '../core/dispose';
 
 const GLB_URLS = import.meta.glob('../../../assets/models/*.glb', {
   query: '?url',
@@ -65,6 +66,7 @@ export class AssetLibrary {
   readonly atlas = new DecalAtlas();
   private assets = new Map<string, Asset>();
   private loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
+  private disposed = false;
   /** Fired when a GLB finishes and replaces a stand-in. */
   onUpdate: (asset: Asset) => void = () => {};
 
@@ -115,18 +117,39 @@ export class AssetLibrary {
     const p = this.loader
       .loadAsync(url)
       .then((gltf) => {
-        const lods = this.flatten(gltf.scene, a);
-        if (!lods) return;
-        for (const g of a.lods) g.dispose();
-        a.lods = lods;
-        a.final = true;
-        a.version++;
-        this.onUpdate(a);
+        try {
+          if (this.disposed) return;
+          const lods = this.flatten(gltf.scene, a);
+          if (!lods) return;
+          for (const g of a.lods) g.dispose();
+          a.lods = lods;
+          a.final = true;
+          a.version++;
+          this.onUpdate(a);
+        } finally {
+          disposeObject3D(gltf.scene);
+        }
       })
       .catch((e: unknown) => console.warn(`AssetLibrary: ${a.key} failed`, e))
       .finally(() => this.pending.delete(p));
     this.pending.add(p);
     return p;
+  }
+
+  /** Dispose all cached asset geometries and the shared decal atlas. */
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    const seen = new Set<THREE.BufferGeometry>();
+    for (const a of this.assets.values()) {
+      for (const g of a.lods) {
+        if (seen.has(g)) continue;
+        seen.add(g);
+        g.dispose();
+      }
+    }
+    this.assets.clear();
+    this.atlas.dispose();
   }
 
   private flatten(root: THREE.Object3D, a: Asset): Asset['lods'] | null {

@@ -20,6 +20,7 @@ export class SimClient {
    *  issued before `ready` wait here instead of bouncing off it. */
   private queued: WorkerIn[] = [];
   private isReady = false;
+  private disposed = false;
 
   constructor(seed = Date.now() >>> 0) {
     this.worker = new Worker(new URL('../worker/sim.worker.ts', import.meta.url), {
@@ -54,6 +55,7 @@ export class SimClient {
   }
 
   command<T = unknown>(cmd: Command): Promise<T> {
+    if (this.disposed) return Promise.reject(new Error('SimClient disposed'));
     const reqId = this.nextReq++;
     return new Promise<T>((resolve, reject) => {
       this.pending.set(reqId, { resolve: resolve as (v: unknown) => void, reject, cmd });
@@ -79,5 +81,21 @@ export class SimClient {
     if (!this.prev || !this.curr) return 1;
     const span = Math.max(1, this.curr.time - this.prev.time);
     return Math.min(1, (now - this.currAt) / span);
+  }
+
+  /** Terminate the simulation worker and release all listeners and pending requests. */
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.worker.onmessage = null;
+    this.worker.terminate();
+    const err = new Error('SimClient disposed');
+    for (const p of this.pending.values()) p.reject(err);
+    this.pending.clear();
+    this.queued.length = 0;
+    this.listeners.clear();
+    this.commandListeners.clear();
+    this.prev = null;
+    this.curr = null;
   }
 }

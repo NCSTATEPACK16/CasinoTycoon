@@ -129,4 +129,13 @@ export class FeltParts {
       this.chips.instanceColor!.needsUpdate = true;
     }
   }
+
+  dispose(): void {
+    for (const m of [this.cards, this.chips]) {
+      m.removeFromParent();
+      m.geometry.dispose();
+      (m.material as THREE.Material).dispose();
+      m.dispose();
+    }
+  }
 }

@@ -109,11 +109,13 @@ class PartPool {
 
 export class TableParts {
   readonly group = new THREE.Group();
+  private material: THREE.MeshStandardMaterial;
   private pools: Record<PartKind, PartPool>;
 
   constructor(lib: AssetLibrary) {
     this.group.name = 'table-parts';
     const material = createObjectMaterial(lib.atlas.texture);
+    this.material = material;
     const build = (f: (b: GeoBuilder) => void) => {
       const b = new GeoBuilder(lib.atlas);
       f(b);
@@ -164,5 +166,14 @@ export class TableParts {
 
   end(): void {
     for (const p of Object.values(this.pools)) p.end();
+  }
+
+  dispose(): void {
+    for (const p of Object.values(this.pools)) {
+      p.mesh.removeFromParent();
+      p.mesh.geometry.dispose();
+      p.mesh.dispose();
+    }
+    this.material.dispose();
   }
 }

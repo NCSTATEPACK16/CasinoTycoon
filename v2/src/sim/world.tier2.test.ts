@@ -13,7 +13,6 @@ import { PaiGowTable } from './entities/machines/PaiGowTable';
 import { SeatedCasinoGame } from './entities/machines/SeatedCasinoGame';
 import { SicBoTable } from './entities/machines/SicBoTable';
 import { ThreeCardPokerTable } from './entities/machines/ThreeCardPokerTable';
-import { Rng } from './rng';
 import { CasinoWorld } from './world';
 
 // P17 Part B, Tier 2 — the working floor. Same shape as world.tier1.test.ts and

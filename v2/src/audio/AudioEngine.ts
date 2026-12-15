@@ -66,6 +66,7 @@ export class AudioEngine {
   private beds: Partial<Record<Bed, GainNode>> = {};
   private bedFilter: BiquadFilterNode | null = null;
   private bedMix: AmbienceMix | null = null;
+  private unlockCleanups: (() => void)[] = [];
   private tmpPos = new Vector3();
   private tmpDir = new Vector3();
 
@@ -83,8 +84,12 @@ export class AudioEngine {
   /** Browsers keep audio locked until a gesture: start (or resume) on the first one. */
   unlockOn(target: EventTarget): void {
     const go = () => this.unlock();
-    for (const type of ['pointerdown', 'keydown', 'touchstart'])
+    const events = ['pointerdown', 'keydown', 'touchstart'] as const;
+    for (const type of events)
       target.addEventListener(type, go, { capture: true, passive: true });
+    this.unlockCleanups.push(() => {
+      for (const type of events) target.removeEventListener(type, go, { capture: true });
+    });
   }
 
   unlock(): void {
@@ -291,5 +296,31 @@ export class AudioEngine {
       this.buffers.set(file, p);
     }
     return p;
+  }
+
+  /** Detach gesture listeners, stop live voices, and close the AudioContext. */
+  dispose(): void {
+    for (const off of this.unlockCleanups) off();
+    this.unlockCleanups.length = 0;
+    for (const src of this.live.values()) {
+      src.onended = null;
+      try {
+        src.stop();
+      } catch {
+        // already stopped
+      }
+      src.disconnect();
+    }
+    this.live.clear();
+    this.buffers.clear();
+    this.ready.clear();
+    this.beds = {};
+    this.bedFilter = null;
+    this.master = null;
+    if (this.ctx) {
+      const ctx = this.ctx;
+      this.ctx = null;
+      void ctx.close().catch(() => {});
+    }
   }
 }

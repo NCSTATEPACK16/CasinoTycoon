@@ -2,11 +2,7 @@ import { eventBus } from '../../EventBus';
 import type { CompKind, PatronTier } from '../../data/balance';
 import {
   APPEAL_BALANCE,
-  ATM_BALANCE,
-  BAR_BALANCE,
-  CASHIER_BALANCE,
   COMPS,
-  expectedRtpFor,
   FOOD_BALANCE,
   GUEST_BALANCE,
   LOUNGE_BALANCE,
@@ -16,9 +12,7 @@ import {
   STRUT_BALANCE,
 } from '../../data/balance';
 import { flavorName } from '../../data/names';
-import { getObjectDef } from '../../data/objects';
 import { THOUGHTS } from '../../data/thoughts';
-import type { ThoughtContext } from '../../data/thoughts';
 import { Anim } from '../../shared/contracts';
 import { AI } from '../agents/aiBalance';
 import { drawProfile, guestRng, stopReason, type BankrollProfile } from '../agents/bankroll';
@@ -38,43 +32,33 @@ import type { Rng } from '../rng';
 import { GUEST_SPEED, NavFilter } from '../nav/NavSystem';
 import type { CasinoWorld } from '../world';
 import { Walker } from './Walker';
+import {
+  buildThoughtContext,
+  computeCompHeadroom,
+  computeGuestTheo,
+  computeTotalWagered,
+  decayGuestNeeds,
+  pickFavoriteGame,
+} from './guest/comps';
+import { applyServiceCompletion, resolveServiceTarget } from './guest/services';
+import {
+  ADVANTAGE_LABEL,
+  COMP_THOUGHT,
+  MAX_THOUGHTS,
+  type AdvantageKind,
+  type GuestArchetype,
+  type GuestNeeds,
+  type GuestState,
+  type GuestThought,
+} from './guest/types';
 
-export type GuestArchetype = 'regular' | 'highRoller' | 'biker' | 'tourist';
-
-export type GuestState = 'wander' | 'seekGame' | 'queue' | 'play' | 'service' | 'leaving' | 'gone';
-
-export interface GuestNeeds {
-  energy: number;
-  bladder: number;
-  hunger: number;
-  thirst: number;
-  happiness: number;
-}
-
-export interface GuestThought {
-  /** Stable THOUGHTS id. Kept alongside the text because the text can name its
-   *  subject ("the Roulette Table is a ripoff"), so it is not a grouping key. */
-  id: string;
-  text: string;
-  atTick: number;
-}
-
-const MAX_THOUGHTS = 6;
-
-/** What a comped guest says about it — the whole point of targeting is that
- *  the player sees this guest react. */
-const COMP_THOUGHT: Record<CompKind, string> = {
-  drink: 'On the house? Very civilised.',
-  meal: 'They fed me. I am not leaving.',
-  matchPlay: 'Free chips! One more round.',
-};
-
-/** B11: how an advantage player or cheater beats the house. */
-export type AdvantageKind = 'counter' | 'pastPoster' | 'slotCheat';
-export const ADVANTAGE_LABEL: Readonly<Record<AdvantageKind, string>> = {
-  counter: 'counting cards',
-  pastPoster: 'past-posting',
-  slotCheat: 'cheating a slot',
+export {
+  ADVANTAGE_LABEL,
+  type AdvantageKind,
+  type GuestArchetype,
+  type GuestNeeds,
+  type GuestState,
+  type GuestThought,
 };
 
 export class Guest extends Walker {
@@ -304,47 +288,20 @@ export class Guest extends Walker {
   }
 
   private decayNeeds(world: CasinoWorld): void {
-    const b = GUEST_BALANCE;
-    this.needs.energy = Math.max(0, this.needs.energy - b.decayPerTick.energy);
-    this.needs.bladder = Math.max(0, this.needs.bladder - b.decayPerTick.bladder);
-    this.needs.hunger = Math.max(0, this.needs.hunger - b.decayPerTick.hunger);
-    // A5 'heat wave' is the only modifier that touches a decay rate, and it
-    // reads at the point of use so it can never drift out of sync.
-    this.needs.thirst = Math.max(
-      0,
-      this.needs.thirst - b.decayPerTick.thirst * world.modifiers.thirstDecayMult(),
-    );
-    if (
-      this.needs.bladder < b.criticalThreshold ||
-      this.needs.hunger < b.criticalThreshold ||
-      this.needs.thirst < b.criticalThreshold
-    ) {
-      this.adjustHappiness(-b.criticalHappinessDrainPerTick);
-    }
-  }
-
-  private thoughtContext(world: CasinoWorld): ThoughtContext {
-    const defId = this.machineId ? world.machineDefId(this.machineId) : null;
-    const def = defId ? getObjectDef(defId) : undefined;
-    return {
-      wallet: this.wallet,
-      nearMess: this.nearMess,
-      ...this.needs,
-      currentGame:
-        def && this.machineId
-          ? { defId: def.id, name: def.name, costToPlay: world.machineCost(this.machineId) }
-          : null,
-      lossStreak: this.lossStreak,
-      winStreak: this.winStreak,
-      hasToilet: world.hasServiceObject('toilet'),
-      hasBar: world.hasServiceObject('bar'),
-      hasFoodStall: world.hasServiceObject('food-stall'),
-      waitingForPlayers: this.machineId ? world.isTableWaitingForPlayers(this.machineId) : false,
-    };
+    const drain = decayGuestNeeds(this.needs, world.modifiers.thirstDecayMult());
+    if (drain !== 0) this.adjustHappiness(drain);
   }
 
   private updateThoughts(tick: number, world: CasinoWorld): void {
-    const ctx = this.thoughtContext(world);
+    const ctx = buildThoughtContext({
+      world,
+      wallet: this.wallet,
+      nearMess: this.nearMess,
+      needs: this.needs,
+      machineId: this.machineId,
+      lossStreak: this.lossStreak,
+      winStreak: this.winStreak,
+    });
     for (const def of THOUGHTS) {
       if (!def.when(ctx)) continue;
       // Cooldowns key on id+subject so a thought about one game can't mute the
@@ -514,23 +471,12 @@ export class Guest extends Walker {
       world.releaseMachines(this.id);
       return false;
     }
-    let stand: Cell | null = null;
-    let objectId: string | undefined;
-    if (c.service === 'toilet') {
-      stand = world.findService('toilet')?.stand ?? null;
-    } else if (c.service === 'lounge-seating' || c.service === 'atm') {
-      const svc = world.findService(c.service);
-      if (svc) [stand, objectId] = [svc.stand, svc.objectId];
-    } else if (c.service === 'food-stall') {
-      const svc = world.findFoodStall(this.wallet);
-      if (svc) [stand, objectId, this.foodStallId] = [svc.stand, svc.standId, svc.standId];
-    } else if (c.service === 'bar') {
-      const svc = world.findBar();
-      if (svc) [stand, objectId, this.barId] = [svc.stand, svc.barId, svc.barId];
-    } else if (c.service === 'cage') {
-      const svc = world.findCage();
-      if (svc) [stand, objectId, this.cageId] = [svc.stand, svc.cageId, svc.cageId];
-    }
+    const target = resolveServiceTarget(world, c.service, this.wallet);
+    let stand: Cell | null = target?.stand ?? null;
+    let objectId = target?.objectId;
+    if (target?.foodStallId) this.foodStallId = target.foodStallId;
+    if (target?.barId) this.barId = target.barId;
+    if (target?.cageId) this.cageId = target.cageId;
     if (stand && world.nav) {
       // On the crowd, spread out over every side of the object (and, for the
       // restroom, every restroom) instead of all taking v1's first free cell.
@@ -813,59 +759,34 @@ export class Guest extends Walker {
   }
 
   private tickService(world: CasinoWorld): void {
-    const b = GUEST_BALANCE;
     this.serviceTimer++;
-    const ticks = this.serviceKind === 'lounge-seating' ? LOUNGE_BALANCE.restTicks : b.serviceTicks;
+    const ticks =
+      this.serviceKind === 'lounge-seating' ? LOUNGE_BALANCE.restTicks : GUEST_BALANCE.serviceTicks;
     if (this.serviceTimer < ticks) return;
-    if (this.serviceKind === 'lounge-seating') {
-      this.needs.energy = 100;
-      this.adjustHappiness(LOUNGE_BALANCE.happinessOnRest);
-    } else if (this.serviceKind === 'atm') {
-      const result = world.useAtm(this.wallet, this.serviceObjectId ?? undefined);
-      if (result) {
-        this.wallet += result.advance - ATM_BALANCE.fee;
-        this.usedCashAdvance = true;
-      }
-    } else if (this.serviceKind === 'toilet') {
-      this.needs.bladder = 100;
-      this.adjustHappiness(b.happinessOnService);
-    } else if (this.serviceKind === 'food-stall') {
-      const purchase = this.foodStallId ? world.buyFoodItem(this.foodStallId, this.wallet) : null;
-      if (purchase) {
-        this.wallet -= purchase.price;
-        this.needs.hunger = Math.min(100, this.needs.hunger + purchase.hungerSatisfaction);
-        if (purchase.ripoff) {
-          this.adjustHappiness(FOOD_BALANCE.happinessOnRipoff);
-          this.recordThought(
-            world.tickCount,
-            'ripoff',
-            'The prices at the food stall are a total rip-off!',
-          );
-        } else {
-          this.adjustHappiness(b.happinessOnService);
-        }
-      }
-      this.foodStallId = null;
-    } else if (this.serviceKind === 'bar') {
-      const purchase = this.barId ? world.buyDrink(this.barId, this.wallet) : null;
-      if (purchase) {
-        this.wallet -= purchase.price;
-        this.needs.thirst = BAR_BALANCE.thirstRestore;
-        this.drinkMood(world, purchase.ripoff, BAR_BALANCE.happinessOnSelfServe);
-        if (++this.drinks >= AI.drunkAfterDrinks && !this.drunk) {
-          this.drunk = true;
-          this.recordThought(world.tickCount, 'drunk', 'One more and I’ll own this place!');
-        }
-      }
-      this.barId = null;
-    } else if (this.serviceKind === 'cage') {
-      const result = this.cageId ? world.useCage(this.wallet, this.cageId) : null;
-      if (result) {
-        this.wallet += result.advance - CASHIER_BALANCE.fee;
-        this.usedCashAdvance = true;
-      }
-      this.cageId = null;
-    }
+    const host = {
+      wallet: this.wallet,
+      needs: this.needs,
+      usedCashAdvance: this.usedCashAdvance,
+      drinks: this.drinks,
+      drunk: this.drunk,
+      serviceKind: this.serviceKind,
+      serviceObjectId: this.serviceObjectId,
+      foodStallId: this.foodStallId,
+      barId: this.barId,
+      cageId: this.cageId,
+      adjustHappiness: (d: number) => this.adjustHappiness(d),
+      drinkMood: (w: CasinoWorld, ripoff: boolean, h: number) => this.drinkMood(w, ripoff, h),
+      recordThought: (t: number, id: string, text: string, key?: string) =>
+        this.recordThought(t, id, text, key),
+    };
+    applyServiceCompletion(world, host);
+    this.wallet = host.wallet;
+    this.usedCashAdvance = host.usedCashAdvance;
+    this.drinks = host.drinks;
+    this.drunk = host.drunk;
+    this.foodStallId = host.foodStallId;
+    this.barId = host.barId;
+    this.cageId = host.cageId;
     this.serviceKind = null;
     this.serviceObjectId = null;
     this.evaluate(world);
@@ -905,9 +826,7 @@ export class Guest extends Walker {
 
   /** Total wagered this session, across every game. */
   totalWagered(): number {
-    let sum = 0;
-    for (const wager of this.wagersByGame.values()) sum += wager;
-    return sum;
+    return computeTotalWagered(this.wagersByGame);
   }
 
   /** Per-game wagers, for callers that need the breakdown (theoretical-value
@@ -917,38 +836,14 @@ export class Guest extends Walker {
     return new Map(this.wagersByGame);
   }
 
-  /** Theoretical win this session: Σ wagered[game] × (1 − expectedRtp(game)).
-   *
-   *  This is what a casino actually rates a player on — not what they lost.
-   *  A guest who wagered $500 and got lucky is still worth comping; a guest
-   *  who lost $50 on one bad hand is not. Games with no static payout table
-   *  (poker, whose return is the rake on live population) contribute nothing,
-   *  because there is no honest edge to weight them by. */
+  /** Theoretical win this session: Σ wagered[game] × (1 − expectedRtp(game)). */
   theo(): number {
-    let sum = 0;
-    for (const [defId, wagered] of this.wagersByGame) {
-      const rtp = expectedRtpFor(defId);
-      if (rtp === null) continue;
-      sum += wagered * (1 - rtp);
-    }
-    return sum;
+    return computeGuestTheo(this.wagersByGame);
   }
 
-  /** Comp value this guest may still be issued this session.
-   *
-   *  Floored so the budget always admits at least one of the priciest comp:
-   *  a percentage alone leaves a guest who walked in with $40 unable to accept
-   *  a $25 match play, which turns the cap from a bound on propping someone up
-   *  into a bar on comping them at all. */
+  /** Comp value this guest may still be issued this session. */
   compHeadroom(): number {
-    // A1b: a carded patron's tier widens the budget. This is the tier benefit
-    // the player operates rather than merely reads — a black-tier regular can
-    // be looked after in a way a walk-in cannot.
-    const tierBonus = 1 + (this.patronTier?.compRate ?? 0);
-    const budget =
-      Math.max(this.startingWallet * COMPS.maxSessionExtensionPct, COMPS.compUnit.matchPlay) *
-      tierBonus;
-    return Math.max(0, budget - this.compsReceived);
+    return computeCompHeadroom(this.startingWallet, this.compsReceived, this.patronTier);
   }
 
   /** Whether this guest has played enough to be worth comping.
@@ -993,14 +888,6 @@ export class Guest extends Walker {
 
   /** The defId this guest has wagered the most on, or null if it never played. */
   favoriteGame(): string | null {
-    let best: string | null = null;
-    let bestWager = 0;
-    for (const [defId, wager] of this.wagersByGame) {
-      if (wager > bestWager) {
-        best = defId;
-        bestWager = wager;
-      }
-    }
-    return best;
+    return pickFavoriteGame(this.wagersByGame);
   }
 }

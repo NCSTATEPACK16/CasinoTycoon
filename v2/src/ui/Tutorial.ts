@@ -61,7 +61,6 @@ export class Tutorial {
   private folded = false;
   private pointed: HTMLElement | null = null;
   private key = '';
-  private objects: readonly ObjectView[] = [];
 
   constructor(private onboarding: Onboarding = loadOnboarding()) {
     this.root.hidden = true;
@@ -87,7 +86,6 @@ export class Tutorial {
     this.tracker = new TutorialTracker();
     this.finished = false;
     this.dismissed = false;
-    this.objects = [];
     this.key = '';
   }
 
@@ -120,7 +118,6 @@ export class Tutorial {
     this.root.hidden = !on || covered;
     if (!on) return;
     if (objects) {
-      this.objects = objects;
       this.feed({ kind: 'objects', objects });
     }
     this.render(covered);
