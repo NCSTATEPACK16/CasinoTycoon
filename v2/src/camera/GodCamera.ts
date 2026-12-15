@@ -272,6 +272,9 @@ export class GodCamera {
     const f = this.target.focus;
     // A11: the street runs along the east edge (the entrance side), so the
     // focus may go out over the sidewalk and street to see the facade.
+    // Assumes the entrance is on the east edge, as on every shipped layout;
+    // Exterior can build the street on any edge, so a layout with its
+    // entrance elsewhere needs this reach on that side instead.
     f.x = THREE.MathUtils.clamp(f.x, 0, this.bounds.cols + STREET_REACH_M);
     f.z = THREE.MathUtils.clamp(f.z, 0, this.bounds.rows);
   }

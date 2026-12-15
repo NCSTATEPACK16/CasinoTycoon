@@ -22,7 +22,7 @@ const TABS: { id: PaletteTab; label: string; title: string }[] = [
   { id: 'slots', label: 'Slots', title: 'Machines and draw games' },
   { id: 'tables', label: 'Tables', title: 'Tables and wheels (each needs a dealer)' },
   { id: 'services', label: 'Services', title: 'Toilets, food, drinks and the cage' },
-  { id: 'decor', label: 'Decor', title: 'Plants and signs' },
+  { id: 'decor', label: 'Decor', title: 'Plants, signs, statues, lamps, a fountain and the stage' },
 ];
 
 /** Machines and draw games a guest plays alone or in a lounge; every other

@@ -28,16 +28,17 @@ export class Desk {
   readonly wm: WindowManager;
   private views = new Map<string, View>();
   private timers = new Map<string, number>();
-  /** Set while one inspect window is swapped for another (no deselect). */
-  private swapping = false;
 
   onSell: (objectId: string) => void = () => {};
   /** Take the camera to a guest on the floor (by numeric agent id). */
   onLocateGuest: (agentId: number) => void = () => {};
   /** Keep the camera on a guest as they move (B5). */
   onFollowGuest: (agentId: number, name: string) => void = () => {};
-  /** An object's window closed (main.ts clears the selection). */
-  onClose: () => void = () => {};
+  /** An inspect window opened or was raised (main.ts selects its target). */
+  onInspect: (target: Target) => void = () => {};
+  /** An inspect window closed, by ✕ or by another taking its place (main.ts
+   *  clears that target's selection). */
+  onClose: (target: Target) => void = () => {};
   /** The Manage windows now open (the dock lights them). */
   onWindows: (open: ManageTab[]) => void = () => {};
   /** A comp or price action's outcome, for the toast. */
@@ -106,16 +107,15 @@ export class Desk {
     if (existing?.isOpen) {
       this.wm.raise(existing);
       void this.views.get(key)?.refresh(false);
+      this.onInspect(target);
       return existing;
     }
     // The last unpinned inspect window gives up its place to this one.
-    this.swapping = true;
     for (const w of this.wm.open)
       if (w.key.startsWith('inspect:') && !w.pinned) {
         this.wm.rememberAs(w, INSPECT_SPOT);
         this.wm.destroy(w.key);
       }
-    this.swapping = false;
     const view = new InspectView(target, this.ctx, () => this.wm.get(key), {
       sell: (objectId) => this.onSell(objectId),
       gone: () => this.wm.get(key)?.close(),
@@ -135,12 +135,13 @@ export class Desk {
           this.views.delete(key);
           // Closed for good: the next inspect builds a fresh window.
           this.wm.destroy(key);
-          if ('objectId' in target && !this.swapping) this.onClose();
+          this.onClose(target);
         },
         content: view.root,
       },
       INSPECT_SPOT,
     );
+    this.onInspect(target);
     return w;
   }
 

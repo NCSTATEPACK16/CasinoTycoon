@@ -13,6 +13,7 @@ import { Hud } from './ui/Hud';
 import { Menus } from './ui/Menus';
 import { Settings } from './ui/Settings';
 import { Desk } from './ui/windows/Desk';
+import { NO_FOCUS, focusOnClose, focusOnOpen, type InspectFocus } from './ui/windows/inspectFocus';
 import { PhoneNotice } from './ui/PhoneNotice';
 import { feltPoint } from './ui/play/feltPoint';
 import { TablePlay } from './ui/TablePlay';
@@ -237,23 +238,24 @@ panel.onSell = (id) =>
       panel.forget(id);
     })
     .catch((err: Error) => hud.say(err.message));
-panel.onClose = () => {
-  stage.setSelected(null);
-  thoughtFeed.selected = null;
+// The selection outline and the thought bubble follow the inspect windows,
+// however they were opened (picker, Guests list, news line) or closed.
+let focus: InspectFocus = NO_FOCUS;
+const setFocus = (f: InspectFocus) => {
+  focus = f;
+  stage.setSelected(f.objectId);
+  thoughtFeed.selected = f.agentId;
   syncThoughts();
 };
+panel.onInspect = (t) => setFocus(focusOnOpen(t));
+panel.onClose = (t) => setFocus(focusOnClose(focus, t));
 
 // God-view click with no build tool active → inspect what's under the cursor.
 controls.picker.addEventListener('select', (ev) => {
   const hit = (ev as CustomEvent<PickHit>).detail;
   if (controls.tools.active || controls.director.mode !== 'god') return;
-  thoughtFeed.selected = hit.agentId;
-  syncThoughts();
   if (hit.agentId !== null) panel.inspect({ agentId: hit.agentId });
-  else if (hit.objectId) {
-    stage.setSelected(hit.objectId);
-    panel.inspect({ objectId: hit.objectId });
-  }
+  else if (hit.objectId) panel.inspect({ objectId: hit.objectId });
 });
 
 // Eye-level: E inspects, F sits down to play.
