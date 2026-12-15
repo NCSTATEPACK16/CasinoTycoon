@@ -233,6 +233,16 @@ export class Celebrations {
     }
     this.next = w % MAX_CONFETTI;
   }
+
+  dispose(): void {
+    for (const m of [this.domes, this.beams, this.confetti]) {
+      m.removeFromParent();
+      m.geometry.dispose();
+      (m.material as THREE.Material).dispose();
+      m.dispose();
+    }
+    this.beacons.length = 0;
+  }
 }
 
 /** Two flat beams pointing ±x from the dome, bright at the root, gone at the tip. */

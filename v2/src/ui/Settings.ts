@@ -10,7 +10,6 @@
 import './Settings.css';
 import type { AudioEngine } from '../audio/AudioEngine';
 import type { Bus } from '../audio/mix';
-import type { Quality } from '../render/Post';
 import type { Stage } from '../render/Stage';
 import { button, el } from './dom';
 import { regionIn } from './shell/Shell';

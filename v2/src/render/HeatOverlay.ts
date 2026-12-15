@@ -131,4 +131,13 @@ export class HeatOverlay {
       }
     this.texture.needsUpdate = true;
   }
+
+  dispose(): void {
+    this.texture?.dispose();
+    this.texture = null;
+    this.material.map = null;
+    this.material.dispose();
+    this.object.geometry.dispose();
+    this.object.removeFromParent();
+  }
 }

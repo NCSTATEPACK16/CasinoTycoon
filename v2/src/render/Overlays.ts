@@ -61,14 +61,24 @@ export class Overlays {
   private ghostMat = hologram();
   private ghostKey = '';
   private zones: THREE.Mesh | null = null;
+  private zonesMat = new THREE.MeshBasicMaterial({
+    vertexColors: true,
+    transparent: true,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+  });
   private zonesVisible = false;
   private outline: THREE.Mesh;
+  private initialGhostGeo: THREE.BufferGeometry;
+  private initialOutlineGeo: THREE.BufferGeometry;
   readonly labels = new PayoutLabels();
   private now = 0;
 
   constructor(private lib: AssetLibrary) {
     this.group.name = 'overlays';
-    this.ghost = new THREE.Mesh(new THREE.BufferGeometry(), this.ghostMat);
+    this.initialGhostGeo = new THREE.BufferGeometry();
+    this.ghost = new THREE.Mesh(this.initialGhostGeo, this.ghostMat);
     this.ghost.visible = false;
     this.ghost.renderOrder = 10;
     this.ghostPad = new THREE.Mesh(
@@ -76,8 +86,9 @@ export class Overlays {
       new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.35, depthWrite: false, color: 0x2ecc71 }),
     );
     this.ghostPad.visible = false;
+    this.initialOutlineGeo = new THREE.BufferGeometry();
     this.outline = new THREE.Mesh(
-      new THREE.BufferGeometry(),
+      this.initialOutlineGeo,
       new THREE.ShaderMaterial({
         uniforms: { uColor: { value: new THREE.Color(0xffd34d) } },
         vertexShader: /* glsl */ `
@@ -174,16 +185,7 @@ export class Overlays {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
     g.setAttribute('color', new THREE.Float32BufferAttribute(col, 4));
-    this.zones = new THREE.Mesh(
-      g,
-      new THREE.MeshBasicMaterial({
-        vertexColors: true,
-        transparent: true,
-        depthWrite: false,
-        polygonOffset: true,
-        polygonOffsetFactor: -2,
-      }),
-    );
+    this.zones = new THREE.Mesh(g, this.zonesMat);
     this.zones.renderOrder = 5;
     this.zones.visible = this.zonesVisible;
     this.group.add(this.zones);
@@ -203,5 +205,21 @@ export class Overlays {
     this.now = now;
     this.ghostMat.uniforms.uTime!.value = now;
     this.labels.update(now);
+  }
+
+  dispose(): void {
+    this.initialGhostGeo.dispose();
+    this.initialOutlineGeo.dispose();
+    this.ghostMat.dispose();
+    this.ghostPad.geometry.dispose();
+    (this.ghostPad.material as THREE.Material).dispose();
+    (this.outline.material as THREE.Material).dispose();
+    if (this.zones) {
+      this.zones.removeFromParent();
+      this.zones.geometry.dispose();
+      this.zones = null;
+    }
+    this.zonesMat.dispose();
+    this.labels.dispose();
   }
 }

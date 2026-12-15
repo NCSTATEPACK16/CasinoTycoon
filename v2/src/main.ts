@@ -164,7 +164,7 @@ sim.onSnapshot((s) => {
 
 // Tell the worker which games are near the camera, so their rounds play out.
 let interestKey = '';
-setInterval(() => {
+const interestTimer = setInterval(() => {
   const ids = stage.interestIds();
   const key = ids.join(',');
   if (key === interestKey) return;
@@ -325,10 +325,40 @@ stage.renderer.setAnimationLoop((now) => {
   ambience.update(controls.camera, now / 1000);
 });
 
+// Clean teardown on page unload or Vite HMR replacement.
+let disposed = false;
+function dispose(): void {
+  if (disposed) return;
+  disposed = true;
+  clearInterval(interestTimer);
+  thoughtFeed.stop();
+  window.removeEventListener('resize', resize);
+  heat.dispose();
+  stage.dispose();
+  sim.dispose();
+  audio.dispose();
+}
+window.addEventListener('beforeunload', dispose, { once: true });
+import.meta.hot?.dispose(dispose);
+
 // Title screen once the worker is up; the sim idles at speed 0 behind it.
 void sim.command({ type: 'setSpeed', speed: 0 }).then(() => menus.title());
 
 // Debug/test hook for browser playtests.
 Object.assign(window, {
-  __v2: { sim, stage, god, build, controls, panel, table, menus, hud, audio, settings, ambience },
+  __v2: {
+    sim,
+    stage,
+    god,
+    build,
+    controls,
+    panel,
+    table,
+    menus,
+    hud,
+    audio,
+    settings,
+    ambience,
+    dispose,
+  },
 });

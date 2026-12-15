@@ -306,4 +306,14 @@ export class FloorLayer {
   chunkCount(): number {
     return this.chunks.size;
   }
+
+  dispose(): void {
+    for (const key of [...this.chunks.keys()]) this.drop(key);
+    this.column.dispose();
+    this.stanchion.dispose();
+    this.chandelier.dispose();
+    this.floorMaterial.dispose();
+    this.wallMaterial.dispose();
+    this.ceilingMaterial.dispose();
+  }
 }

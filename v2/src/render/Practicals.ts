@@ -270,4 +270,17 @@ export class Practicals {
     poolUniforms.uPoolSize.value.set(f.cols, f.rows);
     this.lastBakeMs = performance.now() - t0;
   }
+
+  dispose(): void {
+    if (this.tex) {
+      if (poolUniforms.uPools.value === this.tex) poolUniforms.uPools.value = null;
+      this.tex.dispose();
+      this.tex = null;
+    }
+    for (const p of this.real) {
+      p.removeFromParent();
+      p.dispose();
+    }
+    this.real.length = 0;
+  }
 }

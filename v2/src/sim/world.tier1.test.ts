@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
   KENO_BALANCE,
-  PACHINKO_BALANCE,
   PENNY_SLOT_BALANCE,
   VIDEO_POKER_BALANCE,
   pennySlotExpectedRtp,

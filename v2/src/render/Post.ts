@@ -90,4 +90,8 @@ export class Post {
     }
     this.composer.render(dt);
   }
+
+  dispose(): void {
+    this.composer.dispose();
+  }
 }

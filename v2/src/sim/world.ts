@@ -6,7 +6,6 @@ import {
   GRID_ROWS,
   HOURS_PER_DAY,
   JACKPOT_PAYOUT_MULT,
-  SELL_REFUND_RATIO,
   STARTING_CASH,
   TICKS_PER_HOUR,
 } from '../config';
@@ -16,21 +15,16 @@ import {
   CASHIER_BALANCE,
   COMPS,
   type CompKind,
-  DEALER_BALANCE,
   DEBT,
   LOANS,
   ENGINE_BALANCE,
   GUEST_BALANCE,
   MESS_BALANCE,
   PRICE_BALANCE,
-  priceAppeal,
   RAGE_BALANCE,
   RATING_BALANCE,
-  REPUTATION,
-  SECURITY_BALANCE,
   STAFF_BALANCE,
   STAFF_DEPTH,
-  ADVANTAGE_BALANCE,
   APPEAL_BALANCE,
   ATM_BALANCE,
 } from '../data/balance';
@@ -46,216 +40,120 @@ import {
 } from '../data/traffic';
 import { getObjectDef } from '../data/objects';
 import { canPlaceObject, footprintOf, placeObject, sellObject, type PlaceCheck } from './build';
-import { FloorPlan, type FloorPlanJSON } from './floor/FloorPlan';
+import { FloorPlan } from './floor/FloorPlan';
 import { starterFloorPlan } from './floor/starter';
 import type { WorldNav } from './nav/WorldNav';
 import type { CellRect, Rotation } from '../shared/contracts';
-import { createMachine, createMachineOrThrow } from './entities/machines/factory';
+import { createMachine } from './entities/machines/factory';
 import { SeatedCasinoGame } from './entities/machines/SeatedCasinoGame';
-import { ADVANTAGE_LABEL, Guest, type AdvantageKind, type GuestArchetype } from './entities/Guest';
-import { Bar, type BarJSON } from './entities/Bar';
-import { FoodStall, type FoodStallJSON, type FoodPurchase } from './entities/FoodStall';
+import { Guest, type AdvantageKind, type GuestArchetype } from './entities/Guest';
+import { Bar } from './entities/Bar';
+import { FoodStall, type FoodPurchase } from './entities/FoodStall';
 import type { Mess, MessKind } from './entities/Mess';
-import { Staff, type StaffKind, type StaffPost } from './entities/staff/Staff';
+import { Staff, type StaffKind } from './entities/staff/Staff';
 import {
   cleanRadius,
   dealerSkillSpeed,
-  detectChance,
-  misPayChance,
   onShiftAt,
-  quitChance,
   SHIFTS,
-  workHour,
-  moraleTarget,
   type Shift,
 } from './entities/staff/staffing';
-import { HOUSE_SOURCES, Ledger, type LedgerJSON } from './economy';
+import { HOUSE_SOURCES, Ledger } from './economy';
 import { EVENTS, getEventDef, type EventDef } from '../data/events';
-import { Marketing, type Clock, type EventRun, type MarketingJSON } from './marketing';
-import { MoodField, type MoodFieldJSON } from './MoodField';
-import { TrafficField, type TrafficFieldJSON } from './TrafficField';
-import { ModifierSystem, type ModifierSystemJSON } from './modifiers';
-import { LoanBook, type Loan, type LoanBookJSON } from './economy/loans';
-import { type Patron, PatronRegistry, type PatronRegistryJSON } from './patrons';
-import { Reputation, type ReputationJSON } from './reputation';
-import { ScenarioManager, type ScenarioJSON, type WorldFacts } from './scenario/ScenarioManager';
-import { interestFor, pickLiquidation, type LiquidationCandidate } from './solvency';
-import { TimeSystem, type TimeSystemJSON } from './TimeSystem';
+import { Marketing, type Clock, type EventRun } from './marketing';
+import { MoodField } from './MoodField';
+import { TrafficField } from './TrafficField';
+import { ModifierSystem } from './modifiers';
+import { LoanBook, type Loan } from './economy/loans';
+import { type Patron, PatronRegistry } from './patrons';
+import { Reputation } from './reputation';
+import { ScenarioManager, type WorldFacts } from './scenario/ScenarioManager';
+import { interestFor, pickLiquidation } from './solvency';
+import { TimeSystem } from './TimeSystem';
 import {
   type CasinoGame,
   type PlayCadence,
   type PlayContext,
   type PlayResult,
 } from './entities/machines/CasinoGame';
-import { PlayerPlay, type PlayerPlayJSON, type PlayerRoundReply } from './economy/PlayerPlay';
+import { PlayerPlay, type PlayerRoundReply } from './economy/PlayerPlay';
 import type { RulesIssue } from './games/types';
 import type { Bet, RoundResult } from '../shared/games';
-import { GameState, type GameStateJSON, type PlacedObject } from './GameState';
+import { GameState, type PlacedObject } from './GameState';
 import { findPath, type Cell } from './grid/astar';
-import { IsoGrid, type IsoGridJSON } from './grid/IsoGrid';
+import { IsoGrid } from './grid/IsoGrid';
 import { Rng } from './rng';
+import { buildLiquidationCandidates, settleDayLoans } from './world/loansOps';
+import {
+  checkEventBlocked,
+  computeExpectedExtra,
+  describeEventsNow,
+  finalizeEventRun,
+} from './world/marketingOps';
+import {
+  computeArchetypeShares,
+  computeCleanlinessPct,
+  computeFloorCapacity,
+  computeLiftedShares,
+  computeRatingBreakdown,
+  spawnChance,
+} from './world/rating';
+import {
+  deserializeMachines,
+  deserializeStaff,
+  serializeMachines,
+  serializeMesses,
+  serializeStaff,
+} from './world/serialization';
+import {
+  applyServicePrice,
+  computeServiceAppeal,
+  findCheapestBar,
+  findCheapestFoodStall,
+  findOperationalCage,
+  findServiceObject,
+} from './world/servicesOps';
+import { footprintRect, seatCellsFor, standTileFor } from './world/spatial';
+import {
+  applyStaffPlayEffects,
+  checkStaffJobValid,
+  claimStaffJob,
+  detectAdvantagePlayersOnFloor,
+  hasStaffRestObject,
+  isRoleUnderstaffed,
+  pickShiftForHire,
+  PIT_WATCH_TICKS,
+  releaseStaffJobs,
+  rollAdvantageKind,
+  runStaffHour,
+} from './world/staffOps';
+import {
+  formatDollarAmount,
+  PLAYER_SEAT,
+  type CasinoWorldJSON,
+  type RatingBreakdown,
+  type WorldOptions,
+} from './world/types';
+
+export {
+  PLAYER_SEAT,
+  spawnChance,
+  type CasinoWorldJSON,
+  type RatingBreakdown,
+  type WorldOptions,
+};
 
 /** Ticks between overlay-field passes. Five is twice a second at
  *  SIM_TICKS_PER_SECOND — far finer than a player can perceive a heat map
  *  changing, and a fifth of the work of doing it every tick. */
 const OVERLAY_SAMPLE_TICKS = 5;
 
-/** Objects guests depend on. The last one of these is never liquidated. */
-const SERVICE_DEFIDS = new Set(['toilet', 'food-stall']);
+/** B3: how often a scaled guest cap is recomputed. */
+const CAP_REFRESH_TICKS = 10;
 
 // The sim's composition root and tick orchestrator. Owns state, grid, machine
 // and guest registries. Presentation calls place/sell/tick and reads registries;
 // everything else flows out through the EventBus.
-
-export interface WorldOptions {
-  seed?: number;
-  autoSpawn?: boolean;
-  /** v2: scenarios start on a walled, zoned starter floor instead of v1's
-   *  open lot. Off by default so the ported suite keeps its open 40×30 lot. */
-  starterFloor?: boolean;
-  /** v2: a dealt table is closed until a dealer is stationed at it. */
-  requireDealers?: boolean;
-}
-
-// Sim can't import src/ui/dom.ts's formatCash — that's presentation-layer.
-function formatDollarAmount(n: number): string {
-  return `$${Math.round(Math.abs(n)).toLocaleString()}`;
-}
-
-/**
- * Guests only come for the games; word of mouth does the rest.
- *
- * P16 — word of mouth is half today's floor and half the casino's standing.
- * Keying arrivals on the instantaneous rating alone made each day nearly
- * independent of the one before it: lag-1 autocorrelation across the tournament
- * was +0.20 and the daily standard deviation ran two to three times the mean,
- * which is a coin-flip rather than a difficulty curve. Reputation was already
- * the persistent scalar this wants — capped per day and drifting to the mean,
- * so it moves over several days and cannot become absorbing — but it only ever
- * reached the archetype mix, never the arrival rate.
- *
- * The two terms are a redistribution, not a bonus: at REPUTATION.start the
- * result is exactly what the rating-only formula returned, so no downstream
- * tuning number moves for an averagely-regarded casino.
- */
-export function spawnChance(rating: number, machineCount: number, reputation: number): number {
-  if (machineCount === 0) return 0;
-  const b = GUEST_BALANCE;
-  const w = b.spawnReputationWeight;
-  // Reputation is expressed relative to neutral so that a middling name is
-  // worth exactly the rating it replaces.
-  const standing = rating + (reputation - REPUTATION.start) * (100 / REPUTATION.max);
-  const wordOfMouth = (rating * (1 - w) + standing * w) / 100;
-  return Math.min(
-    b.spawnCapPerTick,
-    b.spawnBasePerTick + Math.max(0, wordOfMouth) * b.spawnRatingScalePerTick,
-  );
-}
-
-/** B3: services that count toward the floor's room for guests. */
-const CAP_SERVICES = new Set(['toilet', 'food-stall', 'bar', 'cage']);
-/** B3: how often a scaled guest cap is recomputed. */
-const CAP_REFRESH_TICKS = 10;
-
-interface MachineJSON {
-  /** P4: the player's per-instance table minimum. Absent for fixed-denomination
-   *  games, and absent in saves written before A2 — both default correctly. */
-  tableMinimum?: number;
-  id: string;
-  defId: string;
-  costToPlay: number;
-  /** v2: the machine's game rules (engine games only). */
-  rules?: unknown;
-  reliability: number;
-  lifetimeProfit: number;
-  broken: boolean;
-}
-
-interface MessJSON {
-  id: string;
-  kind: MessKind;
-  col: number;
-  row: number;
-}
-
-interface StaffJSON {
-  id: string;
-  kind: StaffKind;
-  col: number;
-  row: number;
-  // B11 (optional: older saves load with the defaults).
-  skill?: number;
-  morale?: number;
-  fatigue?: number;
-  shift?: Shift;
-  awayHours?: number;
-  awayFor?: 'training' | 'break' | null;
-  off?: boolean;
-  misPays?: number;
-  misPaid?: number;
-}
-
-/** The casino rating split into its contributing terms. Bonuses are positive,
- *  penalties negative; all nine terms sum to the pre-clamp score, and `total`
- *  is that score clamped to 0..100 and rounded. */
-export interface RatingBreakdown {
-  happiness: number;
-  machines: number;
-  variety: number;
-  cleanliness: number;
-  broken: number; // negative or zero
-  signage: number;
-  security: number;
-  dealers: number;
-  /** Decaying ding from guests who rage-quit. Negative or zero. */
-  rage: number;
-  total: number; // clamped 0..100
-}
-
-export interface CasinoWorldJSON {
-  state: GameStateJSON;
-  grid: IsoGridJSON;
-  tickCount: number;
-  machines: MachineJSON[];
-  foodStalls: FoodStallJSON[];
-  bars: BarJSON[];
-  messes: MessJSON[];
-  nextMessNum: number;
-  staff: StaffJSON[];
-  nextStaffNum: number;
-  /** B11: per-role wage levers, $/hour (absent = the market wage). */
-  wages?: Partial<Record<StaffKind, number>>;
-  /** B10: events booked and run, and recent arrivals by hour. */
-  marketing?: MarketingJSON;
-  time: TimeSystemJSON;
-  ledger: LedgerJSON;
-  scenario: ScenarioJSON | null;
-  modifiers: ModifierSystemJSON;
-  reputation: ReputationJSON;
-  /** P3 — the carded roster. Required from SAVE_VERSION 4 up; older files get
-   *  an empty registry from the migration ladder rather than a missing key. */
-  patrons: PatronRegistryJSON;
-  /** B4: absent in older saves. */
-  loans?: LoanBookJSON;
-  /** Optional: added after SAVE_VERSION 3, and absent from both a v3 save
-   *  written before it and a v2 file migrated up. `MoodField.fromJSON` starts
-   *  empty in either case, which is exactly right — a returning player's mood
-   *  map should reflect where guests walk now, not be invented for them. */
-  mood?: MoodFieldJSON;
-  /** Optional for the same reason as `mood` — absent from any save written
-   *  before P2, and an empty field is the right answer there. */
-  traffic?: TrafficFieldJSON;
-  /** v2 floor plan. Absent from v1-shaped saves, which load onto an open lot. */
-  floor?: FloorPlanJSON;
-  /** v2: the avatar's wallet. */
-  player?: PlayerPlayJSON;
-}
-
-/** The seat holder id the avatar uses at tables and machines. */
-export const PLAYER_SEAT = 'player';
-
-/** B11: how often (ticks) the pit looks around. */
-const PIT_WATCH_TICKS = 10;
 
 export class CasinoWorld {
   state: GameState;
@@ -536,8 +434,7 @@ export class CasinoWorld {
 
   /** Cells an object covers, with rotation. */
   private footprintRect(po: PlacedObject): CellRect {
-    const fp = footprintOf(po.defId, po.rot);
-    return { col0: po.col, row0: po.row, col1: po.col + fp.w - 1, row1: po.row + fp.h - 1 };
+    return footprintRect(po);
   }
 
   sell(objectId: string): number | null {
@@ -808,49 +705,16 @@ export class CasinoWorld {
    *  explain the number instead of just showing it. Terms sum to the
    *  pre-clamp score; `total` is that score clamped to 0..100 and rounded. */
   ratingBreakdown(): RatingBreakdown {
-    const b = RATING_BALANCE;
-    const avgHappiness = this.averageHappiness;
-    const variety = new Set([...this.machines.values()].map((m) => m.defId)).size;
-    let broken = 0;
-    for (const m of this.machines.values()) if (m.broken) broken++;
-    // B6: the decor term is the floor's appeal (sim/appeal.ts), not a capped
-    // sum of signs; the RatingBreakdown keeps its 'signage' key.
-    const signageBonus = this.appeal.ratingTerm;
-    let securityBonus = 0;
-    for (const m of this.staff.values()) {
-      if ((m.kind === 'pitBoss' || m.kind === 'security') && m.state !== 'off') {
-        securityBonus += SECURITY_BALANCE.bonusPerStaff;
-      }
-    }
-    securityBonus = Math.min(securityBonus, SECURITY_BALANCE.bonusCap);
-    const dealerBonus = Math.min(
-      this.dealerAssignments.size * DEALER_BALANCE.dealerBonusPerTable,
-      DEALER_BALANCE.dealerBonusCap,
-    );
-
-    const terms = {
-      happiness: b.happinessWeight * avgHappiness,
-      machines: Math.min(this.machines.size * b.perMachine, b.machineCap),
-      variety: variety >= 2 ? b.varietyBonus : 0,
-      cleanliness: Math.max(0, b.cleanlinessMax - this.messes.size * b.perMessPenalty),
-      // Guard the sign so an unbroken floor reports 0, not -0.
-      broken: broken ? -(broken * b.perBrokenPenalty) : 0,
-      signage: signageBonus,
-      security: securityBonus,
-      dealers: dealerBonus,
-      rage: this.ragePenalty ? -this.ragePenalty : 0,
-    };
-    const score =
-      terms.happiness +
-      terms.machines +
-      terms.variety +
-      terms.cleanliness +
-      terms.broken +
-      terms.signage +
-      terms.security +
-      terms.dealers +
-      terms.rage;
-    return { ...terms, total: Math.round(Math.min(100, Math.max(0, score))) };
+    return computeRatingBreakdown({
+      averageHappiness: this.averageHappiness,
+      machines: this.machines.values(),
+      machineCount: this.machines.size,
+      appealRatingTerm: this.appeal.ratingTerm,
+      staff: this.staff.values(),
+      dealerAssignmentCount: this.dealerAssignments.size,
+      messCount: this.messes.size,
+      ragePenalty: this.ragePenalty,
+    });
   }
 
   /** One pass over the guests, folded into the mood field. Runs on a cadence
@@ -866,9 +730,7 @@ export class CasinoWorld {
   /** Cleanliness as a 0–100 percentage rather than a rating term, which is
    *  what the A5 health inspection is specified against. */
   get cleanlinessPct(): number {
-    const b = RATING_BALANCE;
-    const term = Math.max(0, b.cleanlinessMax - this.messes.size * b.perMessPenalty);
-    return (term / b.cleanlinessMax) * 100;
+    return computeCleanlinessPct(this.messes.size);
   }
 
   /** Mean cleanliness across the hours of the day so far. Falls back to the
@@ -888,30 +750,6 @@ export class CasinoWorld {
    *  sandbox takes the module default. */
   get creditLimit(): number {
     return this.scenario?.def.creditLimit ?? DEBT.defaultCreditLimit;
-  }
-
-  /** True for anything that can appear as a P1 revenue source — a game, or a
-   *  service catalogued as one (food stall, bar, cage — see ObjectDef.isRevenueSource).
-   *  A toilet is a service guests need but never a source, so it is protected
-   *  by SERVICE_DEFIDS rather than counted here. */
-  private isRevenueObject(defId: string): boolean {
-    const def = getObjectDef(defId);
-    if (!def) return false;
-    return def.category === 'game' || def.isRevenueSource === true;
-  }
-
-  /** Attributed net for one object over the last three closed days. Three
-   *  rather than one because a single quiet day is noise, and rather than
-   *  lifetime because a table bought yesterday would otherwise always look
-   *  like the weakest asset on the floor. */
-  private trailingNetFor(objectId: string): number {
-    let net = 0;
-    for (const record of this.ledger.history.slice(-3)) {
-      for (const source of record.sources) {
-        if (source.id === objectId) net += source.revenue - source.upkeep;
-      }
-    }
-    return net;
   }
 
   // ---------- B8: scenario goals ----------
@@ -977,21 +815,7 @@ export class CasinoWorld {
   /** Midnight: every loan's installment comes out of cash, interest booked
    *  as the cost of debt and principal as plain repayment. */
   private settleLoans(): void {
-    const s = this.loans.settleDay();
-    const interest = Math.round(s.interest * 100) / 100;
-    const paid = s.interest + s.principal;
-    if (paid <= 0) return;
-    this.state.cash -= paid;
-    this.ledger.addLoanInterest(interest);
-    this.ledger.accrue(HOUSE_SOURCES.interest.id, HOUSE_SOURCES.interest.defId, {
-      upkeep: interest,
-    });
-    eventBus.emit('moneyChanged', { cash: this.state.cash, delta: -paid });
-    for (const _ of s.paidOff) {
-      const text = 'A loan is paid off.';
-      this.ledger.note(text);
-      eventBus.emit('tickerMessage', { text });
-    }
+    settleDayLoans(this.loans, this.state, this.ledger);
   }
 
   /**
@@ -1006,23 +830,7 @@ export class CasinoWorld {
     const sold: string[] = [];
     // Bounded by the floor: every pass removes one object, so this cannot spin.
     while (this.state.cash < -this.creditLimit) {
-      const objects = this.state.allObjects();
-      const revenueIds = new Set(
-        objects.filter((o) => this.isRevenueObject(o.defId)).map((o) => o.id),
-      );
-      const serviceCounts = new Map<string, number>();
-      for (const o of objects) {
-        serviceCounts.set(o.defId, (serviceCounts.get(o.defId) ?? 0) + 1);
-      }
-      const candidates: LiquidationCandidate[] = objects.map((o) => ({
-        id: o.id,
-        defId: o.defId,
-        isDecor: getObjectDef(o.defId)?.category === 'decor',
-        isLastOfService: SERVICE_DEFIDS.has(o.defId) && (serviceCounts.get(o.defId) ?? 0) <= 1,
-        isLastRevenueObject: revenueIds.has(o.id) && revenueIds.size <= 1,
-        trailingNet: this.trailingNetFor(o.id),
-        refund: Math.round((getObjectDef(o.defId)?.cost ?? 0) * SELL_REFUND_RATIO),
-      }));
+      const candidates = buildLiquidationCandidates(this.state.allObjects(), this.ledger);
       const pick = pickLiquidation(candidates);
       if (!pick) break;
       const refund = this.sell(pick.id);
@@ -1051,11 +859,7 @@ export class CasinoWorld {
   /** B3: the floor's room, in seats: every seat at a game, plus
    *  TRAFFIC_BALANCE.serviceSeats per restroom, food stall, bar or cage. */
   floorCapacity(): number {
-    let room = 0;
-    for (const m of this.machines.values()) room += m instanceof SeatedCasinoGame ? m.seatCount : 1;
-    for (const po of this.state.allObjects())
-      if (CAP_SERVICES.has(po.defId)) room += TRAFFIC_BALANCE.serviceSeats;
-    return room;
+    return computeFloorCapacity(this.machines.values(), this.state.allObjects());
   }
 
   private capCache = { tick: -Infinity, value: 0 };
@@ -1245,35 +1049,12 @@ export class CasinoWorld {
     biker: number,
     tourist: number,
   ): [GuestArchetype, number][] {
-    const raw: [GuestArchetype, number][] = [
-      ['highRoller', highRoller],
-      ['biker', biker],
-      ['tourist', tourist],
-      ['regular', Math.max(0, 1 - highRoller - biker - tourist)],
-    ];
-    const lifted = raw.map(([a, w]): [GuestArchetype, number] => [
-      a,
-      w * this.marketing.lift(a, this.tickCount),
-    ]);
-    const total = lifted.reduce((sum, [, w]) => sum + w, 0);
-    return lifted.map(([a, w]) => [a, w / total]);
+    return computeLiftedShares(highRoller, biker, tourist, this.marketing, this.tickCount);
   }
 
   /** B10: arrival shares by archetype right now, before marketing. */
   archetypeShares(): Record<GuestArchetype, number> {
-    const b = ARCHETYPE_BALANCE;
-    const bias = (a: GuestArchetype) =>
-      this.modifiers.archetypeBias(a) * this.reputation.archetypeMultiplier(a);
-    const hr = b.highRollerChance * bias('highRoller');
-    const bk = b.bikerChance * bias('biker');
-    const tr = b.touristChance * bias('tourist');
-    const scale = hr + bk + tr > 1 ? 1 / (hr + bk + tr) : 1;
-    return {
-      highRoller: hr * scale,
-      biker: bk * scale,
-      tourist: tr * scale,
-      regular: Math.max(0, 1 - (hr + bk + tr) * scale),
-    };
+    return computeArchetypeShares(this.modifiers, this.reputation);
   }
 
   /** B10: how much marketing multiplies arrivals in all: each archetype's
@@ -1303,23 +1084,14 @@ export class CasinoWorld {
 
   /** Hook: why this event can't be booked now, or null if it can. */
   eventBlocked(def: EventDef): string | null {
-    if (!this.marketingOffered.includes(def.id)) return 'Not offered here';
-    if (def.requiresObject && !this.state.allObjects().some((o) => o.defId === def.requiresObject))
-      return `Needs a ${def.requiresObject.replace(/-/g, ' ')}`;
-    if (def.requires) {
-      const ids = new Set(def.requires.defIds);
-      let n = 0;
-      for (const o of this.state.allObjects()) if (ids.has(o.defId)) n++;
-      if (n < def.requires.count) return def.requires.label;
-    }
-    if (this.marketing.current(def.id, this.tickCount)) return 'Already booked';
-    const ready = this.marketing.readyAt(def);
-    if (ready > this.tickCount) {
-      const days = Math.ceil((ready - this.tickCount) / (HOURS_PER_DAY * TICKS_PER_HOUR));
-      return `Ready in ${days} day${days === 1 ? '' : 's'}`;
-    }
-    if (this.state.cash < def.cost) return 'Not enough cash';
-    return null;
+    return checkEventBlocked({
+      def,
+      offered: this.marketingOffered,
+      objects: this.state.allObjects(),
+      marketing: this.marketing,
+      tickCount: this.tickCount,
+      cash: this.state.cash,
+    });
   }
 
   /** Hook: book an event. Pays its price now; returns the run, or throws
@@ -1345,26 +1117,13 @@ export class CasinoWorld {
   /** Hook: guests this event should bring, from the curve and the floor as
    *  they stand now (ignoring the cap; the panel says so). */
   expectedExtra(def: EventDef): number {
-    const e = def.effect;
-    if (e.type === 'group') return e.count;
-    const { start, end } = this.marketing.window(def, this.clock());
-    const shares = this.archetypeShares();
-    const share = e.archetypes.reduce((sum, a) => sum + shares[a], 0);
-    let extra = 0;
-    // Hour by hour across the window, from the clock it will be then.
-    const startOffset = this.time.tickInHour + (start - this.tickCount);
-    for (let t = 0; t < end - start; t += TICKS_PER_HOUR) {
-      const hoursAhead = Math.floor((startOffset + t) / TICKS_PER_HOUR);
-      const abs = (this.time.day - 1) * HOURS_PER_DAY + this.time.hour + hoursAhead;
-      const ticks = Math.min(TICKS_PER_HOUR, end - start - t);
-      const at = {
-        day: Math.floor(abs / HOURS_PER_DAY) + 1,
-        hour: abs % HOURS_PER_DAY,
-        fraction: 0.5,
-      };
-      extra += this.unliftedArrivalChance(at) * ticks * share * (e.mult - 1);
-    }
-    return Math.round(extra);
+    return computeExpectedExtra({
+      def,
+      marketing: this.marketing,
+      clock: this.clock(),
+      shares: this.archetypeShares(),
+      unliftedChanceAt: (at) => this.unliftedArrivalChance(at),
+    });
   }
 
   /** B10, every tick while any event is on the books: bring in a junket
@@ -1410,24 +1169,8 @@ export class CasinoWorld {
   }
 
   private closeEventRun(run: EventRun): void {
-    const def = getEventDef(run.id);
-    const parts: string[] = [];
-    if (def?.effect.type === 'group') {
-      run.extra = def.effect.count;
-      parts.push(`${def.effect.count} guests flew in`);
-    } else {
-      run.extra = Math.round(run.lifted);
-      const full = run.ticks > 0 ? Math.round((100 * run.fullTicks) / run.ticks) : 0;
-      parts.push(
-        `${run.arrivals} arrivals while it ran, about ${run.extra} more than the same hours without it` +
-          (full > 0 ? ` (the floor was full ${full}% of the time)` : ''),
-      );
-    }
-    if (def?.kind === 'tournament')
-      parts.push(`${run.entrants} entrants paid ${formatDollarAmount(run.fees)}`);
-    run.result = parts.join('; ');
+    const text = finalizeEventRun(run);
     // The day report lists it from the run (worker/finance.ts dayReport).
-    const text = `${run.name} ended: ${run.result}.`;
     eventBus.emit('tickerMessage', { text });
   }
 
@@ -1454,26 +1197,7 @@ export class CasinoWorld {
 
   /** Hook: what's booked or running now, for the HUD and the panel. */
   eventsNow(): { id: string; name: string; status: string }[] {
-    const out: { id: string; name: string; status: string }[] = [];
-    for (const run of this.marketing.runs) {
-      if (this.tickCount >= run.endTick) continue;
-      const running = this.tickCount >= run.startTick;
-      const at = (tick: number) => {
-        const abs =
-          (this.time.day - 1) * HOURS_PER_DAY +
-          this.time.hour +
-          Math.floor((this.time.tickInHour + tick - this.tickCount) / TICKS_PER_HOUR);
-        const day = Math.floor(abs / HOURS_PER_DAY) + 1;
-        const hour = String(abs % HOURS_PER_DAY).padStart(2, '0');
-        return day === this.time.day ? `${hour}:00` : `day ${day} ${hour}:00`;
-      };
-      out.push({
-        id: run.id,
-        name: run.name,
-        status: running ? `until ${at(run.endTick)}` : `from ${at(run.startTick)}`,
-      });
-    }
-    return out;
+    return describeEventsNow(this.marketing.runs, this.clock());
   }
 
   /** Every event this world knows, for the panel. */
@@ -1550,39 +1274,18 @@ export class CasinoWorld {
    *  the role on it, the busiest of those first. A role's posts (tables,
    *  bars, a cage) need someone every hour, so the shifts fill evenly. */
   private shiftForHire(kind: StaffKind): Shift {
-    const weight = (sh: Shift) => {
-      const [from, to] = STAFF_DEPTH.shifts[sh];
-      let w = 0;
-      for (let h = from; h < to; h++) w += hourFactor(h);
-      return w;
-    };
-    const count = (sh: Shift) =>
-      [...this.staff.values()].filter((m) => m.kind === kind && m.shift === sh).length;
-    return [...SHIFTS].sort((a, b) => count(a) - count(b) || weight(b) - weight(a))[0]!;
+    return pickShiftForHire(this.staff.values(), kind);
   }
 
   /** Is a role short-handed on the floor right now? */
   understaffed(kind: StaffKind): boolean {
-    const on = [...this.staff.values()].filter((m) => m.kind === kind && m.state !== 'off').length;
-    if (kind === 'dealer') {
-      let dealt = 0;
-      for (const m of this.machines.values()) if (m.needsDealer) dealt++;
-      return on < dealt;
-    }
-    if (kind === 'mechanic') {
-      let broken = 0;
-      for (const m of this.machines.values()) if (m.broken) broken++;
-      return on * STAFF_DEPTH.brokenPerMechanic < broken;
-    }
-    if (kind === 'janitor') return on * STAFF_DEPTH.messesPerJanitor < this.messes.size;
-    return false;
+    return isRoleUnderstaffed(this.staff.values(), this.machines.values(), this.messes.size, kind);
   }
 
   /** Hook: staff rest at any service with `restsStaff: true` (none on the
    *  catalogue yet; B6's lounge seating is meant to be the first). */
   staffRestAvailable(): boolean {
-    for (const po of this.state.allObjects()) if (getObjectDef(po.defId)?.restsStaff) return true;
-    return false;
+    return hasStaffRestObject(this.state.allObjects());
   }
 
   /** The hour boundary for staff: pay who worked the hour, tire them and move
@@ -1590,72 +1293,24 @@ export class CasinoWorld {
    *  at midnight let the unhappy quit. */
   private staffHour(midnight: boolean): void {
     this.chargeWages();
-    const depth = this.staffDepth;
-    const short = new Map<StaffKind, boolean>();
-    const isShort = (k: StaffKind) => {
-      if (!short.has(k)) short.set(k, this.understaffed(k));
-      return short.get(k)!;
-    };
-    for (const m of this.staff.values()) {
-      if (m.state === 'off' || m.state === 'carried') continue;
-      const ratio = this.wageFor(m.kind) / STAFF_BALANCE[m.kind].wagePerHour;
-      if (depth) workHour(m, ratio, isShort(m.kind));
-      else m.morale += STAFF_DEPTH.moraleDrift * (moraleTarget(ratio, 0, false) - m.morale);
-    }
-    const rest = depth && this.staffRestAvailable();
-    // Who goes and who comes this hour. The leavers' posts go to the arrivals
-    // of the same role (a handover in place), so a dealt table keeps dealing
-    // through the change instead of waiting on a walk from the door.
-    const posts = new Map<StaffKind, StaffPost[]>();
-    const arriving: Staff[] = [];
-    for (const m of this.staff.values()) {
-      if (m.state === 'carried') continue;
-      if (m.awayHours > 0) {
-        if (--m.awayHours > 0) continue;
-        m.awayFor = null;
-      }
-      const due = !depth || onShiftAt(m.shift, this.time.hour);
-      if (due && m.state === 'off') arriving.push(m);
-      else if (!due && m.state !== 'off') {
-        const list = posts.get(m.kind) ?? [];
-        list.push(m.post());
-        posts.set(m.kind, list);
-        m.clockOut(this, this.entranceTile);
-        m.fatigue = 0;
-      } else if (due && rest && m.fatigue >= STAFF_DEPTH.breakAtFatigue) {
-        m.clockOut(this, this.entranceTile);
-        m.fatigue = 0;
-        m.awayFor = 'break';
-        m.awayHours = 1;
-      }
-    }
-    for (const m of arriving) {
-      const post = posts.get(m.kind)?.shift();
-      if (!post) {
-        m.clockIn(this.entranceTile);
-        continue;
-      }
-      // A post whose table, bar or cage has gone since is just a place to start.
-      if (
-        post.tableId &&
-        (!this.machines.has(post.tableId) || this.dealerAssignments.has(post.tableId))
-      )
-        post.tableId = null;
-      if (post.cageId && this.cashierAssignments.has(post.cageId)) post.cageId = null;
-      if (post.barId && !this.bars.has(post.barId)) post.barId = null;
-      if (post.state && !post.tableId && !post.barId && !post.cageId) post.state = null;
-      m.relieve(post);
-      if (post.tableId) this.dealerAssignments.set(post.tableId, m.id);
-      if (post.cageId) this.cashierAssignments.set(post.cageId, m.id);
-    }
-    if (!midnight) return;
-    for (const m of [...this.staff.values()]) {
-      if (!this.staffRng.chance(quitChance(m.morale))) continue;
-      this.fireStaff(m.id);
-      const text = `A ${m.kind} quit (morale ${Math.round(m.morale)}).`;
-      this.ledger.note(text);
-      eventBus.emit('tickerMessage', { text, severity: 'alert' });
-    }
+    runStaffHour({
+      world: this,
+      midnight,
+      depth: this.staffDepth,
+      hour: this.time.hour,
+      entranceTile: this.entranceTile,
+      staff: this.staff,
+      machines: this.machines,
+      bars: this.bars,
+      dealerAssignments: this.dealerAssignments,
+      cashierAssignments: this.cashierAssignments,
+      staffRng: this.staffRng,
+      ledger: this.ledger,
+      wageFor: (k) => this.wageFor(k),
+      understaffed: (k) => this.understaffed(k),
+      restAvailable: this.staffRestAvailable(),
+      fireStaff: (id) => this.fireStaff(id),
+    });
   }
 
   /** Hook: send a member to training: costs money, adds skill, and takes them
@@ -1694,80 +1349,32 @@ export class CasinoWorld {
   /** An arrival's advantage, if the scenario has them. Draws nothing
    *  otherwise. */
   private rollAdvantage(): AdvantageKind | null {
-    if (!this.staffDepth || !this.staffRng.chance(ADVANTAGE_BALANCE.share)) return null;
-    let r = this.staffRng.next();
-    for (const [kind, p] of Object.entries(ADVANTAGE_BALANCE.kinds) as [AdvantageKind, number][]) {
-      if (r < p) return kind;
-      r -= p;
-    }
-    return 'counter';
+    return rollAdvantageKind(this.staffDepth, this.staffRng);
   }
 
   /** Hook: what the staff and the guest's advantage do to a play's money
    *  before it is booked. Theo is untouched: the house books what it expects,
    *  so a mis-pay or an undetected advantage shows as hold under theo. */
   private staffPlayEffects(machineId: string, guestId: string, result: PlayResult): void {
-    const machine = this.machines.get(machineId);
-    const guest = this.guests.get(guestId);
-    if (!machine) return;
-    const rounds = Math.max(1, result.rounds ?? 1);
-    const stake = result.wager / rounds;
-    const dealer = machine.needsDealer
-      ? this.staff.get(this.dealerAssignments.get(machineId) ?? '')
-      : undefined;
-    if (dealer && dealer.depth) {
-      const p = misPayChance(dealer.skill);
-      for (let i = 0; i < rounds; i++) {
-        if (!this.staffRng.chance(p)) continue;
-        result.payout += stake;
-        dealer.misPays++;
-        dealer.misPaid += stake;
-      }
-    }
-    // Once the pit has flagged them, the dealer shuffles up on a counter and
-    // the pit watches the layout and the reels: the advantage is gone, even
-    // before security reaches them.
-    if (!guest?.advantage || guest.suspicious) return;
-    const kind = machine.math?.kind;
-    const a = ADVANTAGE_BALANCE;
-    let extra = 0;
-    if (guest.advantage === 'counter' && kind === 'blackjack')
-      extra = (result.theo ?? 0) + a.counterEdge * result.wager;
-    else if (
-      guest.advantage === 'pastPoster' &&
-      (kind === 'roulette' || kind === 'craps' || kind === 'sicbo')
-    ) {
-      for (let i = 0; i < rounds; i++)
-        if (this.staffRng.chance(a.pastPost.chance)) extra += a.pastPost.stakes * stake;
-    } else if (guest.advantage === 'slotCheat' && kind === 'slots')
-      extra = a.slotDrain * result.wager;
-    else return;
-    result.payout += extra;
-    this.advantageTaken += extra;
-    guest.advRounds += rounds;
-    guest.advNet += extra;
-    guest.advGame = machine.defId;
+    this.advantageTaken += applyStaffPlayEffects({
+      machine: this.machines.get(machineId),
+      guest: this.guests.get(guestId),
+      result,
+      staff: this.staff,
+      dealerAssignments: this.dealerAssignments,
+      staffRng: this.staffRng,
+    });
   }
 
   /** Each pit boss on the floor watches the advantage players in range: the
    *  hourly chance, spread over the hour's checks. */
   private detectAdvantagePlayers(): void {
-    const a = ADVANTAGE_BALANCE;
-    for (const boss of this.staff.values()) {
-      if (boss.kind !== 'pitBoss' || boss.state === 'off' || boss.state === 'carried') continue;
-      const hourly = Math.min(1, detectChance(boss.skill) * boss.speed);
-      const p = 1 - (1 - hourly) ** (PIT_WATCH_TICKS / TICKS_PER_HOUR);
-      for (const g of this.guests.values()) {
-        if (!g.advantage || g.suspicious || g.advRounds === 0 || g.state === 'gone') continue;
-        if (Math.hypot(g.pos.col - boss.pos.col, g.pos.row - boss.pos.row) > a.pitRadius) continue;
-        if (!this.staffRng.chance(p)) continue;
-        g.suspicious = true;
-        const name = getObjectDef(g.advGame ?? '')?.name ?? 'the tables';
-        const text = `The pit flagged ${g.name} at ${name}: ${ADVANTAGE_LABEL[g.advantage]}.`;
-        this.ledger.note(text);
-        eventBus.emit('tickerMessage', { text, severity: 'alert' });
-      }
-    }
+    detectAdvantagePlayersOnFloor({
+      staff: this.staff.values(),
+      guests: this.guests.values(),
+      staffRng: this.staffRng,
+      ledger: this.ledger,
+    });
   }
 
   /** Hook: walk a guest the pit has flagged out of the casino. */
@@ -1780,59 +1387,27 @@ export class CasinoWorld {
 
   /** Find and claim the next job matching this staffer's role. */
   claimJobFor(member: Staff): { jobId: string; cell: Cell } | null {
-    if (member.kind === 'mechanic') {
-      for (const machine of this.machines.values()) {
-        if (!machine.broken || this.repairClaims.has(machine.id)) continue;
-        const po = this.state.getObject(machine.id);
-        if (!po) continue;
-        const stand = this.standTileFor(po);
-        if (!stand) continue;
-        this.repairClaims.set(machine.id, member.id);
-        return { jobId: machine.id, cell: stand };
-      }
-      return null;
-    }
-    if (member.kind === 'waitress') {
-      for (const guest of this.guests.values()) {
-        if (guest.state !== 'play' || !guest.waitingForDrink || this.drinkClaims.has(guest.id)) {
-          continue;
-        }
-        this.drinkClaims.set(guest.id, member.id);
-        return { jobId: guest.id, cell: { ...guest.pos } };
-      }
-      return null;
-    }
-    if (member.kind === 'janitor') {
-      for (const mess of this.messes.values()) {
-        if (mess.claimedBy) continue;
-        mess.claimedBy = member.id;
-        return { jobId: mess.id, cell: { col: mess.col, row: mess.row } };
-      }
-      return null;
-    }
-    // bartender never calls this (see Staff.actBartender); pitBoss/security
-    // are pure ambient patrol and never claim a job either.
-    return null;
+    return claimStaffJob({
+      member,
+      machines: this.machines.values(),
+      guests: this.guests.values(),
+      messes: this.messes.values(),
+      repairClaims: this.repairClaims,
+      drinkClaims: this.drinkClaims,
+      getObject: (id) => this.state.getObject(id),
+      standTile: (po) => this.standTileFor(po),
+    });
   }
 
   isJobStillValid(member: Staff): boolean {
-    if (!member.jobId) return false;
-    if (member.kind === 'mechanic') {
-      const machine = this.machines.get(member.jobId);
-      return !!machine && machine.broken && this.repairClaims.get(member.jobId) === member.id;
-    }
-    if (member.kind === 'waitress') {
-      const guest = this.guests.get(member.jobId);
-      return (
-        !!guest &&
-        guest.state === 'play' &&
-        guest.waitingForDrink &&
-        this.drinkClaims.get(member.jobId) === member.id
-      );
-    }
-    // Only janitor reaches here — pitBoss/security never hold a jobId, so the
-    // `if (!member.jobId) return false;` guard above already excludes them.
-    return this.messes.get(member.jobId)?.claimedBy === member.id;
+    return checkStaffJobValid({
+      member,
+      machines: this.machines,
+      guests: this.guests,
+      messes: this.messes,
+      repairClaims: this.repairClaims,
+      drinkClaims: this.drinkClaims,
+    });
   }
 
   completeJob(member: Staff): void {
@@ -1880,21 +1455,14 @@ export class CasinoWorld {
   }
 
   releaseJobs(staffId: string): void {
-    for (const [machineId, claimant] of this.repairClaims) {
-      if (claimant === staffId) this.repairClaims.delete(machineId);
-    }
-    for (const [guestId, claimant] of this.drinkClaims) {
-      if (claimant === staffId) this.drinkClaims.delete(guestId);
-    }
-    for (const [tableId, claimant] of this.dealerAssignments) {
-      if (claimant === staffId) this.dealerAssignments.delete(tableId);
-    }
-    for (const [cageId, claimant] of this.cashierAssignments) {
-      if (claimant === staffId) this.cashierAssignments.delete(cageId);
-    }
-    for (const mess of this.messes.values()) {
-      if (mess.claimedBy === staffId) mess.claimedBy = null;
-    }
+    releaseStaffJobs({
+      staffId,
+      repairClaims: this.repairClaims,
+      drinkClaims: this.drinkClaims,
+      dealerAssignments: this.dealerAssignments,
+      cashierAssignments: this.cashierAssignments,
+      messes: this.messes.values(),
+    });
   }
 
   /** Claim the nearest dealable table without a dealer already assigned.
@@ -1958,15 +1526,9 @@ export class CasinoWorld {
    * requires the assigned staffer to have arrived, not just be en route) and
    * a walkable stand tile. */
   findCage(): { cageId: string; stand: Cell } | null {
-    for (const po of this.state.allObjects()) {
-      if (po.defId !== 'cage') continue;
-      const staffId = this.cashierAssignments.get(po.id);
-      if (!staffId || this.staff.get(staffId)?.state !== 'stationed') continue;
-      const stand = this.standTileFor(po);
-      if (!stand) continue;
-      return { cageId: po.id, stand };
-    }
-    return null;
+    return findOperationalCage(this.state.allObjects(), this.cashierAssignments, this.staff, (po) =>
+      this.standTileFor(po),
+    );
   }
 
   /** One-time wallet top-up net of the fee; null if the wallet can't cover
@@ -2303,19 +1865,13 @@ export class CasinoWorld {
    *  afford. The cheapest such stall wins (B2); ties keep placement order, so a
    *  casino whose stalls share a price list picks exactly as before. */
   findFoodStall(wallet: number): { standId: string; stand: Cell } | null {
-    let best: { standId: string; stand: Cell } | null = null;
-    let bestIndex = Infinity;
-    for (const po of this.state.allObjects()) {
-      if (po.defId !== 'food-stall') continue;
-      const stall = this.foodStalls.get(po.id);
-      if (!stall || stall.priceIndex >= bestIndex) continue;
-      if (!stall.pickAffordableItem(wallet, this.rng)) continue;
-      const stand = this.standTileFor(po);
-      if (!stand) continue;
-      best = { standId: po.id, stand };
-      bestIndex = stall.priceIndex;
-    }
-    return best;
+    return findCheapestFoodStall(
+      this.state.allObjects(),
+      this.foodStalls,
+      wallet,
+      this.rng,
+      (po) => this.standTileFor(po),
+    );
   }
 
   /**
@@ -2324,10 +1880,7 @@ export class CasinoWorld {
    * Exactly 1 at default prices.
    */
   serviceAppeal(kind: 'food-stall' | 'bar'): number {
-    let index = Infinity;
-    const all = kind === 'bar' ? this.bars.values() : this.foodStalls.values();
-    for (const s of all) index = Math.min(index, s.priceIndex);
-    return index === Infinity ? 1 : priceAppeal(index);
+    return computeServiceAppeal(kind, this.bars, this.foodStalls);
   }
 
   /**
@@ -2336,18 +1889,7 @@ export class CasinoWorld {
    * as applied, or null when there is no such object or item.
    */
   setPrice(objectId: string, itemId: string, price: number): number | null {
-    if (!Number.isFinite(price)) return null;
-    const bar = this.bars.get(objectId);
-    if (bar) {
-      if (itemId !== 'drink') return null;
-      bar.setPrice(price);
-      return bar.price;
-    }
-    const stall = this.foodStalls.get(objectId);
-    const item = stall?.items.find((m) => m.id === itemId);
-    if (!stall || !item) return null;
-    stall.setPrice(itemId, price);
-    return item.currentPrice;
+    return applyServicePrice(this.bars, this.foodStalls, objectId, itemId, price);
   }
 
   /** Buy a random unlocked, affordable item from the stall; null if nothing qualifies anymore. */
@@ -2371,18 +1913,7 @@ export class CasinoWorld {
   /** An operational bar: has stock and a walkable stand tile. The cheapest
    *  wins (B2); ties keep placement order, as findFoodStall. */
   findBar(): { barId: string; stand: Cell } | null {
-    let best: { barId: string; stand: Cell } | null = null;
-    let bestIndex = Infinity;
-    for (const po of this.state.allObjects()) {
-      if (po.defId !== 'bar') continue;
-      const bar = this.bars.get(po.id);
-      if (!bar || !bar.hasStock() || bar.priceIndex >= bestIndex) continue;
-      const stand = this.standTileFor(po);
-      if (!stand) continue;
-      best = { barId: po.id, stand };
-      bestIndex = bar.priceIndex;
-    }
-    return best;
+    return findCheapestBar(this.state.allObjects(), this.bars, (po) => this.standTileFor(po));
   }
 
   /** Bartender production: one drink into stock, charged as an expense. A
@@ -2417,12 +1948,7 @@ export class CasinoWorld {
   }
 
   findService(defId: 'toilet' | 'lounge-seating' | 'atm'): { stand: Cell; objectId: string } | null {
-    for (const po of this.state.allObjects()) {
-      if (po.defId !== defId) continue;
-      const stand = this.standTileFor(po);
-      if (stand) return { stand, objectId: po.id };
-    }
-    return null;
+    return findServiceObject(this.state.allObjects(), defId, (po) => this.standTileFor(po));
   }
 
   /** B6: an ATM withdrawal. The fee is the house's; null if the wallet can't
@@ -2436,58 +1962,18 @@ export class CasinoWorld {
     return { advance: Math.round(ATM_BALANCE.advanceAmount * this.modifiers.cageCapacityMult()) };
   }
 
-  /**
-   * Cells a guest can stand in to occupy a seat. The first four entries are
-   * the historical one-per-side cells and MUST keep their order — Blackjack
-   * and Craps declare 4 seats and would otherwise have guests relocate. The
-   * remainder fill out the rest of the footprint perimeter so tables with
-   * more than four seats (Roulette, Poker) have reachable cells for them.
-   */
   private seatCellsFor(po: PlacedObject): Cell[] {
-    const { w, h } = footprintOf(po.defId, po.rot);
-
-    const cells: Cell[] = [
-      { col: po.col - 1, row: po.row }, // west
-      { col: po.col, row: po.row - 1 }, // north
-      { col: po.col + w, row: po.row + h - 1 }, // east
-      { col: po.col + w - 1, row: po.row + h }, // south
-    ];
-    const seen = new Set(cells.map((c) => `${c.col},${c.row}`));
-
-    const push = (col: number, row: number) => {
-      const key = `${col},${row}`;
-      if (seen.has(key)) return;
-      seen.add(key);
-      cells.push({ col, row });
-    };
-
-    for (let i = 0; i < h; i++) {
-      push(po.col - 1, po.row + i); // west run
-      push(po.col + w, po.row + i); // east run
-    }
-    for (let i = 0; i < w; i++) {
-      push(po.col + i, po.row - 1); // north run
-      push(po.col + i, po.row + h); // south run
-    }
-    return cells;
+    return seatCellsFor(po);
   }
 
   /** Test-only accessor for the seat-cell enumeration. */
   seatCellsForTest(po: PlacedObject): Cell[] {
-    return this.seatCellsFor(po);
+    return seatCellsFor(po);
   }
 
   /** First walkable cell on the perimeter of an object's footprint. */
   private standTileFor(po: PlacedObject): Cell | null {
-    if (!getObjectDef(po.defId)) return null;
-    const { w, h } = footprintOf(po.defId, po.rot);
-    for (let col = po.col - 1; col <= po.col + w; col++) {
-      for (let row = po.row - 1; row <= po.row + h; row++) {
-        const inside = col >= po.col && col < po.col + w && row >= po.row && row < po.row + h;
-        if (!inside && this.grid.isWalkable(col, row)) return { col, row };
-      }
-    }
-    return null;
+    return standTileFor(this.grid, po);
   }
 
   // ---------- serialization (guests are transient; machines persist) ----------
@@ -2497,42 +1983,14 @@ export class CasinoWorld {
       state: this.state.toJSON(),
       grid: this.grid.toJSON(),
       tickCount: this.tickCount,
-      machines: [...this.machines.values()].map((m) => ({
-        id: m.id,
-        defId: m.defId,
-        costToPlay: m.costToPlay,
-        ...(m.tableMinimum !== null ? { tableMinimum: m.tableMinimum } : {}),
-        ...(m.math ? { rules: m.math.toJSON() } : {}),
-        reliability: m.reliability,
-        lifetimeProfit: m.lifetimeProfit,
-        broken: m.broken,
-      })),
+      machines: serializeMachines(this.machines.values()),
       foodStalls: [...this.foodStalls.values()].map((f) => f.toJSON()),
       bars: [...this.bars.values()].map((b) => b.toJSON()),
-      messes: [...this.messes.values()].map((m) => ({
-        id: m.id,
-        kind: m.kind,
-        col: m.col,
-        row: m.row,
-      })),
+      messes: serializeMesses(this.messes.values()),
       nextMessNum: this.nextMessNum,
       wages: Object.fromEntries(this.wageLevels),
       marketing: this.marketing.toJSON(),
-      staff: [...this.staff.values()].map((s) => ({
-        skill: s.skill,
-        morale: s.morale,
-        fatigue: s.fatigue,
-        shift: s.shift,
-        awayHours: s.awayHours,
-        awayFor: s.awayFor,
-        off: s.state === 'off',
-        misPays: s.misPays,
-        misPaid: s.misPaid,
-        id: s.id,
-        kind: s.kind,
-        col: s.pos.col,
-        row: s.pos.row,
-      })),
+      staff: serializeStaff(this.staff.values()),
       nextStaffNum: this.nextStaffNum,
       time: this.time.toJSON(),
       ledger: this.ledger.toJSON(),
@@ -2550,26 +2008,7 @@ export class CasinoWorld {
 
   /** In-place restore from a save — `state`/`grid` keep identity (gameContext aliases them). */
   loadJSON(data: CasinoWorldJSON): void {
-    // Build every machine BEFORE touching live state. An unrecognized defId
-    // (corrupt or newer-than-this-build save) must throw while the player's
-    // current casino is still intact — the clearing below is unrecoverable,
-    // so a throw partway through it would leave a wiped, half-loaded world.
-    const loadedMachines = data.machines.map((m) => {
-      const machine = createMachineOrThrow(m.defId, m.id, m.costToPlay);
-      // Applied after construction so the ctor's default tier does not stomp a
-      // table the player deliberately raised. An unknown tier is rejected by
-      // setTableMinimum and the table keeps its default rather than becoming
-      // a denomination no UI can represent.
-      if (m.tableMinimum !== undefined) machine.setTableMinimum(m.tableMinimum);
-      // Rules first, then the saved stake: syncing the stake to the rules
-      // would otherwise clamp a deliberately raised one back down.
-      if (m.rules !== undefined) machine.setRules(m.rules);
-      machine.costToPlay = m.costToPlay;
-      machine.reliability = m.reliability;
-      machine.lifetimeProfit = m.lifetimeProfit;
-      machine.broken = m.broken;
-      return machine;
-    });
+    const loadedMachines = deserializeMachines(data.machines);
     this.guests.clear();
     this.repairClaims.clear();
     this.dealerAssignments.clear();
@@ -2597,19 +2036,6 @@ export class CasinoWorld {
     for (const b of data.bars) this.bars.set(b.id, Bar.fromJSON(b));
     for (const m of data.messes) this.messes.set(m.id, { ...m, claimedBy: null });
     this.nextMessNum = data.nextMessNum;
-    for (const s of data.staff) {
-      const member = new Staff(s.id, s.kind, { col: s.col, row: s.row });
-      member.skill = s.skill ?? member.skill;
-      member.morale = s.morale ?? member.morale;
-      member.fatigue = s.fatigue ?? 0;
-      member.shift = s.shift ?? member.shift;
-      member.awayHours = s.awayHours ?? 0;
-      member.awayFor = s.awayFor ?? null;
-      member.misPays = s.misPays ?? 0;
-      member.misPaid = s.misPaid ?? 0;
-      if (s.off) member.state = 'off';
-      this.staff.set(s.id, member);
-    }
     this.wageLevels = new Map(Object.entries(data.wages ?? {}) as [StaffKind, number][]);
     this.marketing = Marketing.fromJSON(data.marketing);
     this.nextStaffNum = data.nextStaffNum;
@@ -2617,7 +2043,9 @@ export class CasinoWorld {
     this.time = TimeSystem.fromJSON(data.time);
     this.ledger = Ledger.fromJSON(data.ledger);
     this.scenario = data.scenario ? ScenarioManager.fromJSON(data.scenario) : null;
-    for (const member of this.staff.values()) member.depth = this.staffDepth;
+    for (const member of deserializeStaff(data.staff, this.staffDepth)) {
+      this.staff.set(member.id, member);
+    }
     this.modifiers = ModifierSystem.fromJSON(data.modifiers);
     this.reputation = Reputation.fromJSON(data.reputation);
     this.patrons = PatronRegistry.fromJSON(data.patrons);
